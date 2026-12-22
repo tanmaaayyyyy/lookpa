@@ -148,6 +148,15 @@ pub fn children(h: HWND) -> Vec<winlist::Child> {
         .collect()
 }
 
+/// A window's title (only read to list the windows `--private NAME`
+/// considered when none matched).
+pub fn title(raw: isize) -> String {
+    let mut buf = [0u16; 256];
+    // SAFETY: buf is a valid out buffer; a stale handle yields 0 characters.
+    let n = unsafe { GetWindowTextW(hwnd(raw), &mut buf) };
+    String::from_utf16_lossy(&buf[..n.max(0) as usize])
+}
+
 /// A Store app frame's child windows as (class, pid, hwnd); empty for any
 /// other window (only the frame is ever re-attributed, see winlist::owner).
 fn hosted(h: HWND, class: &str) -> Vec<(String, u32, isize)> {

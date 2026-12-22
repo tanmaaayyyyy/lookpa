@@ -19,7 +19,7 @@ use crate::vad::EchoGate;
 use crate::voice::{FRAME_EVERY, PcmChunker, SAMPLE_RATE, TICK, describe, send_chunks};
 
 /// The brain's and the macOS app's default.
-pub const DEFAULT_PROVIDER: &str = "gemini-live:gemini-4-live";
+pub const DEFAULT_PROVIDER: &str = "gemini-live:gemini-live-1";
 pub const DEFAULT_IDLE_S: u64 = 120;
 pub const DEFAULT_MAX_S: u64 = 15 * 60;
 /// No flag goes past an hour: a forgotten session has an end.
@@ -89,7 +89,7 @@ pub fn explain(error: &str, provider: &str) -> String {
              Hands-free listening (--hands-free) needs no key."
         );
     }
-    if lower.contains("voice stays on this mac") {
+    if lower.contains("voice stays on this mac") || lower.contains("would stream your voice to its model") {
         return "Live did not start: this brain keeps your voice on this PC (its --stt is an on-device model), and \
                 Live streams it. Start the brain for Live with another --stt, or use --hands-free."
             .into();

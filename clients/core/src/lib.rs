@@ -9,12 +9,14 @@
 pub mod ask;
 pub mod backend;
 pub mod consent;
+pub mod disclosure;
 pub mod draw;
 pub mod fakes;
 pub mod lines;
 pub mod live;
 pub mod media;
 pub mod openmic;
+pub mod owner;
 pub mod plan;
 pub mod privacy;
 pub use freefall_protocol as protocol;

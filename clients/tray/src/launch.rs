@@ -193,6 +193,8 @@ fn spawn_hidden(program: &Path, args: &[String], log: &Path) -> Result<Child, St
         .args(args)
         .env("PYTHONUNBUFFERED", "1")
         .env("PYTHONIOENCODING", "utf-8")
+        // The client asks in a dialog: it has no console to ask in.
+        .env("FREEFALL_CONSENT_DIALOG", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::from(out))
         .stderr(Stdio::from(err))
@@ -210,7 +212,7 @@ fn wait_ready(
     limit: Duration,
     cancel: &AtomicBool,
 ) -> Result<(), String> {
-    let until = Instant::now() + limit;
+    let mut until = Instant::now() + limit;
     loop {
         if cancel.load(Ordering::SeqCst) {
             return Err("cancelled".into());
@@ -221,6 +223,10 @@ fn wait_ready(
         }
         if logs::contains_line(&text, ready) {
             return Ok(());
+        }
+        // The clock stands still while the user reads the consent dialog.
+        if logs::waiting_for_consent(&text) {
+            until = Instant::now() + limit;
         }
         if Instant::now() >= until {
             return Err(format!(

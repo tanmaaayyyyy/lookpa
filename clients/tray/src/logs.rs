@@ -7,6 +7,12 @@ pub const BRAIN_READY: &str = "brain listening on ws://";
 /// listening style ("voice: hold", "voice: hands-free", "voice: LIVE is on").
 pub const CLIENT_READY: &str = "voice: ";
 
+/// The client's consent dialog is open (its answer lines start "consent: accepted"
+/// or end the run).
+pub fn waiting_for_consent(log: &str) -> bool {
+    contains_line(log, "consent: waiting") && !contains_line(log, "consent: accepted")
+}
+
 pub fn contains_line(log: &str, needle: &str) -> bool {
     log.lines().any(|l| l.contains(needle))
 }

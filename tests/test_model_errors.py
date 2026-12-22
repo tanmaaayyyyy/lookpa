@@ -4,13 +4,14 @@ on the way shows a key or a full URL. Every key here is synthetic."""
 
 import asyncio
 import json
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 
 from freefall.brain import RunResult
 from freefall.config import Config
-from freefall.providers import get_provider
+from freefall.providers import _http, get_provider
 from freefall.providers.base import Message, ProviderError
 from freefall.redact import error_text
 from freefall.server.session import failure_message
@@ -81,6 +82,35 @@ def test_responses_reply_that_is_not_a_stream_says_so(key, responses):
     assert fail_with(provider) == "api.openai.com sent no stream events (reply type text/html)"
 
 
+@pytest.mark.parametrize(
+    "mime, body",
+    [
+        ("text/html", "<html>login</html>"),
+        ("application/json", json.dumps({"choices": [{"message": {"content": 'done "Q3 Report"'}}]})),
+    ],
+)
+def test_non_stream_reply_stops_the_brain_without_resending_the_screen(monkeypatch, mime, body):
+    requests = []
+
+    def reply(request):
+        requests.append(request)
+        return httpx.Response(200, text=body, headers={"content-type": f"{mime}; charset=utf-8"})
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
+            monkeypatch.setattr(_http, "client", lambda base_url: client)
+            brain, *_ = test_brain.make("", max_turns=6)
+            brain.provider = get_provider("lmstudio:test")
+            return await brain.run("Read the report title")
+
+    result = asyncio.run(run())
+    assert len(requests) == 1 and b"data:image/" in requests[0].content
+    assert result.status == "error" and result.commands == 0
+    assert failure_message(result) == (
+        f"Model call failed (lmstudio:test): localhost sent no stream events (reply type {mime})"
+    )
+
+
 def test_responses_malformed_event_says_so(key, responses):
     provider = responses(lambda r: httpx.Response(200, content=b"data: {not json\n\n"))
     assert fail_with(provider) == "api.openai.com sent a reply that is not valid JSON"
@@ -130,15 +160,26 @@ def run_failing(monkeypatch, provider_fails):
             raise RuntimeError("executor went away")
 
         brain._dispatch = broken
+
+    async def no_wait(s):
+        pass
+
+    brain._blip_sleep = no_wait
     return asyncio.run(brain.run("search for Jev"))
 
 
 def test_brain_names_the_model_when_its_call_fails(monkeypatch):
     result = run_failing(monkeypatch, provider_fails=True)
     assert result.status == "error" and result.failed_model == "fake:scripted"
-    assert result.error == "ConnectError: refused, key [redacted] (llm.example)"
+    # A connection error is a blip: planned once more (a model failure says what to do next), then
+    # the error leads with the next step.
+    detail = "ConnectError: refused, key [redacted] (llm.example)"
+    assert (
+        result.error
+        == f"Check your connection or proxy, then try again. (the model call failed after one retry: {detail})"
+    )
     message = failure_message(result)
-    assert message == "Model call failed (fake:scripted): ConnectError: refused, key [redacted] (llm.example)"
+    assert message == f"Model call failed (fake:scripted): {result.error}"
     assert "verification" not in message
 
 
@@ -161,9 +202,9 @@ def flaky_run(monkeypatch, errors, script="click 10 10\n"):
     """A brain run whose first model streams raise `errors`, then work."""
     from freefall.brain import loop
 
-    monkeypatch.setattr(loop, "TURN_RETRY_DELAYS", (0.0, 0.0))
     monkeypatch.setenv("OPENAI_API_KEY", FAKE_KEY)
     brain, provider, *_ = test_brain.make(script)
+    brain._blip_sleep = AsyncMock()
     real, calls = provider.stream, []
 
     async def stream(*args, **kwargs):
@@ -190,23 +231,20 @@ def test_a_rejected_key_is_not_retried(monkeypatch):
 def test_retries_are_bounded(monkeypatch):
     errs = [ProviderError("HTTP 429 from x: slow down")] * 5
     _, result, calls = flaky_run(monkeypatch, errs)
-    assert len(calls) == 3 and result.status == "error" and result.failed_model
+    assert len(calls) == 2 and result.status == "error" and result.failed_model  # once per turn
 
 
-def test_a_stop_ends_the_retry_wait(monkeypatch):
+def test_a_timeout_counts_as_transient():
     from freefall.brain import loop
 
-    brain, *_ = test_brain.make("click 10 10\n")
-    brain.killswitch.trigger("stop")
-    assert asyncio.run(brain._backoff(30.0)) is False
     assert loop.transient_model_error(httpx.ReadTimeout("")) is True
 
 
 def test_a_failure_after_a_command_was_parsed_is_not_retried(monkeypatch):
     from freefall.brain import loop
 
-    monkeypatch.setattr(loop, "TURN_RETRY_DELAYS", (0.0, 0.0))
     brain, provider, *_ = test_brain.make("click 10 10\n")
+    brain._blip_sleep = AsyncMock()
     calls = []
 
     async def stream(*args, **kwargs):
