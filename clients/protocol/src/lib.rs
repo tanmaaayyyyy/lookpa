@@ -36,8 +36,8 @@ pub mod ev {
     pub const MEMORY_SET: &str = "memory.set";
     pub const ROUTINES_SET: &str = "routines.set";
     pub const ANSWER_INSERT: &str = "answer.insert";
-    /// TODO(draw): drawing feedback (docs/draw.md); sent only by clients with
-    /// the `draw` capability, which this client does not have yet.
+    /// TODO(draw): drawing feedback; sent only by clients with the `draw`
+    /// capability. The Windows client draws but does not send it yet.
     pub const DRAW_EVENT: &str = "draw.event";
     // brain -> client
     pub const SESSION_CREATED: &str = "session.created";
@@ -96,7 +96,7 @@ pub const BRAIN_TO_CLIENT: [&str; 15] = [
     ev::AX_QUERY,
 ];
 
-/// Capabilities this skeleton implements. `live` and `voice.out` come later.
+/// Capabilities every client has; `live` and `voice.out` are added by a Live run only.
 pub const CAPABILITIES: [&str; 2] = ["ax.query", "ax.elements"];
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -266,6 +266,19 @@ pub struct ClientState {
     pub pointer: Point,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drive_consent: Option<bool>,
+    /// What Space or Return would press: the target's focused element.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ax_focus: Option<AxFocus>,
+}
+
+/// The focused element of the target app, for the brain's safety gate only.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct AxFocus {
+    pub role: String,
+    pub title: String,
+    /// The last command the client had run when it read this.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_cmd: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
@@ -324,6 +337,9 @@ pub struct SessionCreated {
     pub provider: Option<String>,
     #[serde(default)]
     pub decider: Option<String>,
+    /// Speech-to-text runs on this computer (Live is refused then).
+    #[serde(default)]
+    pub voice_local: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -415,6 +431,9 @@ pub enum BrainEvent {
     Error(ErrorEvent),
     AxQuery(AxQuery),
     TaskUpdated(TaskUpdated),
+    LiveState(brain::LiveState),
+    LiveTranscript(brain::LiveTranscript),
+    LiveActivity(brain::LiveActivity),
     Other(String),
 }
 
@@ -443,6 +462,9 @@ impl BrainEvent {
             ev::ERROR => BrainEvent::Error(data(&env)?),
             ev::AX_QUERY => BrainEvent::AxQuery(data(&env)?),
             ev::TASK_UPDATED => BrainEvent::TaskUpdated(data(&env)?),
+            ev::LIVE_STATE => BrainEvent::LiveState(data(&env)?),
+            ev::LIVE_TRANSCRIPT => BrainEvent::LiveTranscript(data(&env)?),
+            ev::LIVE_ACTIVITY => BrainEvent::LiveActivity(data(&env)?),
             other if BRAIN_TO_CLIENT.contains(&other) => BrainEvent::Other(other.to_string()),
             other => return Err(format!("unknown event {other}")),
         })

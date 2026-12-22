@@ -91,7 +91,11 @@ def test_a_split_delete_shortcut_asks_on_macos(lines, how):
 @pytest.mark.parametrize("how", [in_order, streamed], ids=["in order", "streamed"])
 def test_a_split_shift_delete_asks_on_windows_and_linux(monkeypatch, lines, platform, how):
     as_brain_host(monkeypatch, platform)  # the brain on the same machine reads its key names
-    asks_last(asyncio.run(how(gate(platform), lines)))
+    # Delete alone asks on Windows and Linux too (it sends files to the Recycle
+    # Bin / Trash), so `hold forwarddelete` may be refused before Shift joins it.
+    verdicts = asyncio.run(how(gate(platform), lines))
+    first = next(i for i, v in enumerate(verdicts) if v.action != "allow")
+    asks_last(verdicts[: first + 1])
 
 
 # ------------------------------------------------ risk check on held keys
@@ -185,15 +189,17 @@ def test_letting_go_of_cmd_first_leaves_a_plain_delete(release):
     assert [v.action for v in verdicts] == ["allow", "allow", "allow"]
 
 
-@pytest.mark.parametrize("platform, modifier", [("macos", "cmd"), ("windows", "shift")])
-def test_a_declined_hold_is_not_held(monkeypatch, platform, modifier):
+# Windows: a held Delete already asks by itself, so the declined modifier
+# joins W instead (Ctrl+W closes the window or tab, which asks too).
+@pytest.mark.parametrize("platform, key, modifier", [("macos", "delete", "cmd"), ("windows", "w", "control")])
+def test_a_declined_hold_is_not_held(monkeypatch, platform, key, modifier):
     as_brain_host(monkeypatch, platform)
 
     async def go():
         g = gate(platform)
-        await g.check(parse_line("hold delete"))
-        declined = await g.check(parse_line(f"hold {modifier}"))  # asks (it joins delete), nobody confirms
-        return declined, g.held, await g.check(parse_line("release delete"))
+        assert (await g.check(parse_line(f"hold {key}"))).action == "allow"
+        declined = await g.check(parse_line(f"hold {modifier}"))  # asks (it joins the key), nobody confirms
+        return declined, g.held, await g.check(parse_line(f"release {key}"))
 
     declined, held, _ = asyncio.run(go())
     assert declined.action == "deny" and modifier not in held

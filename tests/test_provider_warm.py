@@ -22,7 +22,7 @@ from freefall.providers import chatgpt
 from freefall.server import Hub
 from freefall.server import session as session_mod
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="no Codex is trusted on Windows yet")
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the Codex stub runs by shebang; on Windows Freefall only starts a native codex.exe")
 
 
 @pytest.fixture

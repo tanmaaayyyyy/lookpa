@@ -34,11 +34,45 @@ pub const MK_MBUTTON: usize = 0x0010;
 /// coordinates (wheel messages keep screen coordinates, as Windows does).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Msg {
-    Mouse { msg: u32, x: f64, y: f64, wparam: usize },
-    Wheel { msg: u32, x: f64, y: f64, delta: i16 },
-    Key { msg: u32, vk: u16 },
-    Char { unit: u16 },
-    Sleep { ms: u64 },
+    Mouse {
+        msg: u32,
+        x: f64,
+        y: f64,
+        wparam: usize,
+    },
+    Wheel {
+        msg: u32,
+        x: f64,
+        y: f64,
+        delta: i16,
+    },
+    Key {
+        msg: u32,
+        vk: u16,
+    },
+    Char {
+        unit: u16,
+    },
+    Sleep {
+        ms: u64,
+    },
+    /// Ctrl+A in a text box, as the control's own select-all message
+    /// (a posted modifier key is invisible to the app).
+    SelectAll,
+}
+
+/// `press ctrl+a`: Ctrl down, A down, A up, Ctrl up, and nothing else.
+fn is_select_all(events: &[PlannedEvent]) -> bool {
+    let ctrl = |k: &str| matches!(k.to_ascii_lowercase().as_str(), "ctrl" | "control");
+    matches!(
+        events,
+        [
+            PlannedEvent::KeyDown { key: c1 },
+            PlannedEvent::KeyDown { key: a1 },
+            PlannedEvent::KeyUp { key: a2 },
+            PlannedEvent::KeyUp { key: c2 },
+        ] if ctrl(c1) && ctrl(c2) && a1.eq_ignore_ascii_case("a") && a2.eq_ignore_ascii_case("a")
+    )
 }
 
 fn button_msgs(b: Button) -> (u32, u32, usize) {
@@ -67,6 +101,9 @@ const MODIFIER_NAMES: [&str; 12] = [
 /// The messages for planned events. Mouse events need a point first (every
 /// planned click starts with a move); modifier keys are refused.
 pub fn messages(events: &[PlannedEvent]) -> Result<Vec<Msg>, String> {
+    if is_select_all(events) {
+        return Ok(vec![Msg::SelectAll]);
+    }
     let mut out = Vec::new();
     let mut at: Option<(f64, f64)> = None;
     let mut buttons = 0usize;
@@ -104,7 +141,8 @@ pub fn messages(events: &[PlannedEvent]) -> Result<Vec<Msg>, String> {
             }
             PlannedEvent::KeyDown { key } | PlannedEvent::KeyUp { key } => {
                 if MODIFIER_NAMES.contains(&key.to_ascii_lowercase().as_str()) {
-                    return Err("bad_command: shortcuts with modifiers need drive mode on Windows".into());
+                    // Recoverable: the brain retries without the shortcut (RECOVERY_HINTS).
+                    return Err("background_shortcut: shortcuts with modifiers need drive mode on Windows".into());
                 }
                 let vk = match keys::virtual_key(key)? {
                     Vk::Code(vk) => vk,
@@ -165,6 +203,33 @@ pub fn point_lparam(x: i32, y: i32) -> isize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ctrl_a_alone_is_a_select_all_message_and_other_shortcuts_stay_refused() {
+        let key = |down: bool, k: &str| {
+            if down {
+                PlannedEvent::KeyDown { key: k.into() }
+            } else {
+                PlannedEvent::KeyUp { key: k.into() }
+            }
+        };
+        let ctrl_a = [
+            key(true, "control"),
+            key(true, "a"),
+            key(false, "a"),
+            key(false, "control"),
+        ];
+        assert_eq!(messages(&ctrl_a).unwrap(), vec![Msg::SelectAll]);
+        let ctrl_c = [
+            key(true, "control"),
+            key(true, "c"),
+            key(false, "c"),
+            key(false, "control"),
+        ];
+        assert!(messages(&ctrl_c).unwrap_err().starts_with("background_shortcut"));
+        let shift_a = [key(true, "shift"), key(true, "a"), key(false, "a"), key(false, "shift")];
+        assert!(messages(&shift_a).unwrap_err().starts_with("background_shortcut"));
+    }
 
     #[test]
     fn a_click_is_down_and_up_at_the_planned_point() {

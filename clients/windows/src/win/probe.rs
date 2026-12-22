@@ -12,8 +12,8 @@ use windows::Win32::System::Threading::{
     QueryFullProcessImageNameW, WaitForSingleObject,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, EnumWindows, GWL_EXSTYLE, GetClassNameW, GetWindowLongPtrW, GetWindowRect,
-    GetWindowThreadProcessId, IsIconic, IsWindowVisible, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    EnumChildWindows, EnumWindows, GWL_EXSTYLE, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, PWSTR};
 
@@ -81,6 +81,25 @@ pub fn image_path(pid: u32) -> Option<String> {
     Some(String::from_utf16_lossy(&buf[..len as usize]))
 }
 
+/// What has the keyboard right now, for a question to the user: the window
+/// title and program, e.g. `"Claude" (claude.exe)`.
+pub fn foreground_label() -> String {
+    // SAFETY: plain queries; a stale handle reads as empty.
+    let h = unsafe { GetForegroundWindow() };
+    let mut buf = [0u16; 160];
+    let n = unsafe { GetWindowTextW(h, &mut buf) };
+    let title = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
+    let exe = image_path(pid_of(h))
+        .and_then(|p| p.rsplit('\\').next().map(str::to_string))
+        .unwrap_or_default();
+    match (title.is_empty(), exe.is_empty()) {
+        (true, true) => "unknown".into(),
+        (false, true) => format!("\"{title}\""),
+        (true, false) => exe,
+        (false, false) => format!("\"{title}\" ({exe})"),
+    }
+}
+
 pub fn hwnd(raw: isize) -> HWND {
     HWND(raw as *mut c_void)
 }
@@ -110,11 +129,23 @@ pub fn raw_windows() -> Vec<RawWindow> {
     hwnds.into_iter().map(raw_window).collect()
 }
 
-fn class_name(h: HWND) -> String {
+pub fn class_name(h: HWND) -> String {
     let mut buf = [0u16; 256];
     // SAFETY: buf is a valid out buffer; a stale handle yields 0 characters.
     let n = unsafe { GetClassNameW(h, &mut buf) };
     String::from_utf16_lossy(&buf[..n.max(0) as usize])
+}
+
+/// Every child window of `h` (at any depth) as (hwnd, class, visible).
+pub fn children(h: HWND) -> Vec<winlist::Child> {
+    let mut found: Vec<HWND> = Vec::new();
+    // SAFETY: the callback only pushes into `found`, which outlives the call.
+    let _ = unsafe { EnumChildWindows(Some(h), Some(collect), LPARAM(&mut found as *mut Vec<HWND> as isize)) };
+    found
+        .into_iter()
+        // SAFETY: plain query; a stale handle reads as not visible.
+        .map(|c| (c.0 as isize, class_name(c), unsafe { IsWindowVisible(c) }.as_bool()))
+        .collect()
 }
 
 /// A Store app frame's child windows as (class, pid, hwnd); empty for any

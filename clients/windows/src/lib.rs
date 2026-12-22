@@ -15,6 +15,13 @@
 //!   EVENT_TAG only in drive mode, refused while a modifier is held ([`keys`]).
 //! - user monitor: low-level keyboard and mouse hooks; Esc twice stops
 //!   everything, user input takes over ([`hooks`], `win::monitor`).
+//! - overlay: a transparent click-through window per monitor for the brain's
+//!   drawings, and an on-screen Stop button; both outside screen capture
+//!   ([`raster`], `win::ink`, `win::stopbtn`). `draw` is advertised only if it started.
+//! - hands-free (`--hands-free`) and Live (`--live`): the same microphone kept
+//!   open, Ctrl+Shift+F9 to mute, Live's voice through WASAPI (`win::speaker`).
+//! - push to talk (`--voice`): the talk key from the same hook ([`talk`]),
+//!   the microphone through WASAPI only while it is held (`win::mic`).
 //!
 //! Everything that decides something is OS-neutral and tested on any OS.
 //! The `win` module only calls the Windows APIs and is compiled on Windows
@@ -24,14 +31,18 @@ pub mod background;
 pub mod frame;
 pub mod hooks;
 pub mod keys;
+pub mod raster;
+pub mod talk;
 pub mod uia;
 pub mod winlist;
 
 #[cfg(windows)]
 pub mod win;
 
+use freefall_client_core::consent::Consent;
 use freefall_client_core::fakes;
-use freefall_client_core::runner::{self, Args, FAKE_TARGET, RunHooks};
+use freefall_client_core::live;
+use freefall_client_core::runner::{self, Args, FAKE_TARGET, OpenMic, RunHooks};
 
 pub const CLIENT_NAME: &str = "freefall-windows/0.1";
 
@@ -41,13 +52,62 @@ pub fn disclosure(a: &Args) -> String {
         Some(name) => format!("only the windows of {name} (Private mode)"),
         None => "your full screen (display 1)".into(),
     };
+    let voice = if a.voice {
+        let key = talk::parse(a.talk_key.as_deref()).map(|k| k.name).unwrap_or_default();
+        format!(
+            " While you hold {key}, and only then, the microphone records and your voice goes to the brain too; \
+             the brain turns it into text with its speech-to-text setting (`freefall serve --stt`), \
+             on this PC or at a cloud service."
+        )
+    } else {
+        open_mic_disclosure(a)
+    };
+    let voice = if a.mode == freefall_client_core::protocol::Mode::Drive || a.open_mic.is_some() {
+        let key = talk::parse(a.talk_key.as_deref()).map(|k| k.name).unwrap_or_default();
+        format!(
+            "{voice} It asks before risky steps: press {key} for yes or Esc for no. \
+             Typing y in a window or saying yes does nothing, because the agent or a TV could do it too."
+        )
+    } else {
+        voice
+    };
     format!(
-        "Freefall is sharing {what} with the brain at {} until this run ends. \
+        "Freefall is sharing {what} with the brain at {} until this run ends.{voice} \
          Windows draws a yellow border around what is shared. Press Esc twice to stop everything. \
          Esc twice may not reach Freefall while a window running as administrator has focus; \
          click another window first, or close this terminal to stop.",
         a.brain
     )
+}
+
+/// What an open microphone means, in words; empty without one.
+fn open_mic_disclosure(a: &Args) -> String {
+    let mute = talk::MUTE_KEY_NAME;
+    match &a.open_mic {
+        None => String::new(),
+        Some(OpenMic::HandsFree) => format!(
+            " The microphone stays open: everything said near this PC is turned into text on this PC \
+             and becomes a request. {mute} turns it off and on."
+        ),
+        Some(OpenMic::Live(cfg)) => format!(
+            " LIVE: the brain streams your voice and about one picture of the screen a second to {}, \
+             which bills your API key. It ends after {} s without activity and after {} s at the latest. \
+             {mute} turns the microphone off and on.",
+            live::company(&cfg.provider).map_or("the provider", |(who, _)| who),
+            cfg.idle.as_secs(),
+            cfg.max.as_secs()
+        ),
+    }
+}
+
+/// The first-run screen this open microphone needs.
+fn open_mic_consent(kind: &OpenMic) -> Result<Consent, String> {
+    match kind {
+        OpenMic::HandsFree => Ok(Consent::hands_free()),
+        OpenMic::Live(cfg) => live::company(&cfg.provider)
+            .map(|(who, _)| Consent::live(who))
+            .ok_or_else(|| "unknown Live provider".into()),
+    }
 }
 
 /// The binary: `--fake` runs the fake backends on any OS; otherwise the real
@@ -61,12 +121,37 @@ pub fn main() -> i32 {
             return 2;
         }
     };
+    if (a.voice || a.open_mic.is_some()) && a.fake {
+        eprintln!(
+            "--voice, --hands-free and --live need the real microphone and talk key; they do not run with --fake"
+        );
+        return 2;
+    }
+    if let Err(e) = (a.voice || a.open_mic.is_some())
+        .then(|| talk::parse(a.talk_key.as_deref()))
+        .transpose()
+    {
+        eprintln!("{e}");
+        return 2;
+    }
     let print = |line: String| println!("{line}");
     let result = if a.fake {
         let backends = fakes::backends(a.private.as_ref().map(|_| FAKE_TARGET)).0;
         runner::run_with_output(CLIENT_NAME, &a, backends, RunHooks::fake(), print)
     } else {
         eprintln!("{}", disclosure(&a));
+        if a.mode == freefall_client_core::protocol::Mode::Drive {
+            if let Err(e) = freefall_client_core::consent::ensure_console() {
+                eprintln!("{e}");
+                return 2;
+            }
+        }
+        if let Some(kind) = &a.open_mic
+            && let Err(e) = open_mic_consent(kind).and_then(|c| c.ensure_console())
+        {
+            eprintln!("{e}");
+            return 2;
+        }
         real(&a, print)
     };
     runner::exit_code(result)
@@ -74,17 +159,202 @@ pub fn main() -> i32 {
 
 #[cfg(windows)]
 fn real(a: &Args, output: impl FnMut(String)) -> Result<(), String> {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
     win::init()?;
     let target = a.private.as_deref().map(win::find_target).transpose()?;
     let backends = win::backends(target, a.mode == freefall_client_core::protocol::Mode::Background)?;
-    let monitor = win::monitor::Monitor::start()?;
+    // Drive: the agent can type into this console, so a typed y would approve
+    // its own step. Questions are answered with a physical key instead (the
+    // hook ignores keys the agent sends), also without --voice.
+    let drive = a.mode == freefall_client_core::protocol::Mode::Drive;
+    let open_mic = a.open_mic.is_some();
+    let key = (a.voice || drive || open_mic)
+        .then(|| talk::parse(a.talk_key.as_deref()))
+        .transpose()?;
+    let monitor = Rc::new(win::monitor::Monitor::start_with_talk(key.as_ref().map(|k| k.vk))?);
+    // Esc presses and Stop clicks a voice confirmation saw: Esc still counts toward Esc twice, Stop stops.
+    let replay: Rc<RefCell<Vec<freefall_client_core::safety::UserEvent>>> = Rc::default();
+    let badge = key.as_ref().map(|k| Rc::new(win::overlay::Badge::start(&k.name)));
+    let question: Rc<RefCell<talk::Question>> = Rc::default();
+    let mut asker: Option<Box<dyn freefall_client_core::safety::Asker>> = None;
+    let confirm = match (&key, &badge) {
+        (Some(k), Some(b)) if open_mic => {
+            monitor.watch_mute();
+            asker = Some(Box::new(KeyAsker {
+                monitor: monitor.clone(),
+                question: question.clone(),
+                badge: b.clone(),
+                key_name: k.name.clone(),
+            }));
+            None
+        }
+        (Some(k), Some(b)) => Some(key_confirm(monitor.clone(), replay.clone(), b.clone(), k.name.clone())),
+        _ => Some(RunHooks::console_confirm()),
+    };
+    let events = monitor.clone();
+    // The drawing overlay and Stop button. If it cannot start the client says
+    // so and does not advertise `draw`, so the brain never sends it a drawing.
+    let overlay: Option<Box<dyn freefall_client_core::draw::Overlay>> = match win::ink::Ink::start() {
+        Ok(ink) => Some(Box::new(ink)),
+        Err(e) => {
+            eprintln!("drawing overlay unavailable: {e}");
+            None
+        }
+    };
     let hooks = RunHooks {
         // Unused without --private (full screen binds nothing).
         target: target.unwrap_or(FAKE_TARGET),
         // The session owns the monitor; the hooks come off when it ends.
-        user_events: Box::new(move || monitor.drain()),
+        user_events: Box::new(move || {
+            if open_mic {
+                let edges = events.drain_talk();
+                return question.borrow_mut().feed(&edges, events.drain());
+            }
+            let mut all = replay.take();
+            all.extend(events.drain());
+            all
+        }),
+        confirm,
+        asker,
+        overlay,
     };
-    runner::run_with_output(CLIENT_NAME, a, backends, hooks, output)
+    match (key, badge) {
+        (_, Some(badge)) if open_mic => {
+            let speaker: Option<Box<dyn live::Speaker>> = match &a.open_mic {
+                Some(OpenMic::Live(cfg)) if cfg.speak => Some(Box::new(win::speaker::WinSpeaker::start()?)),
+                _ => None,
+            };
+            let io = freefall_client_core::openmic::OpenMicIo {
+                mic: Box::new(win::mic::WinMic::default()),
+                mute_presses: Box::new(move || monitor.mute_presses()),
+                mute_key: talk::MUTE_KEY_NAME.into(),
+                show: Box::new(move |state| badge.show_open(state, talk::MUTE_KEY_NAME)),
+                heard: Box::new(|_| {}),
+            };
+            runner::run_open_mic_with_output(CLIENT_NAME, a, backends, hooks, io, speaker, output)
+        }
+        (Some(key), Some(badge)) if a.voice => {
+            let heard_badge = badge.clone();
+            let io = freefall_client_core::voice::VoiceIo {
+                talk: Box::new(move || monitor.drain_talk()),
+                mic: Box::new(win::mic::WinMic::default()),
+                key_name: key.name,
+                show: Box::new(move |state| badge.show(state)),
+                heard: Box::new(move |title| heard_badge.heard(title)),
+            };
+            runner::run_voice_with_output(CLIENT_NAME, a, backends, hooks, io, output)
+        }
+        _ => runner::run_with_output(CLIENT_NAME, a, backends, hooks, output),
+    }
+}
+
+/// The open-microphone modes ask on the badge while the session goes on: the
+/// talk key is yes, Esc is no, silence is no, and nothing spoken counts.
+#[cfg(windows)]
+struct KeyAsker {
+    monitor: std::rc::Rc<win::monitor::Monitor>,
+    question: std::rc::Rc<std::cell::RefCell<talk::Question>>,
+    badge: std::rc::Rc<win::overlay::Badge>,
+    key_name: String,
+}
+
+#[cfg(windows)]
+impl freefall_client_core::safety::Asker for KeyAsker {
+    fn open(&mut self, summary: &str, wait: std::time::Duration) {
+        // Say where the keys would go: the planner may have the wrong window in front.
+        let front = win::probe::foreground_label();
+        let short: String = front.chars().take(18).collect();
+        println!(
+            "{}",
+            freefall_client_core::ask::question(
+                &format!("{summary} [in front: {front}]"),
+                wait,
+                &format!("press {} for yes, Esc for no", self.key_name)
+            )
+        );
+        self.badge
+            .ask(&talk::ask_label(&format!("{short}: {summary}"), &self.key_name));
+        let _ = self.monitor.drain_talk(); // presses from before the question answer nothing
+        self.question.borrow_mut().open();
+    }
+
+    fn answer(&mut self) -> Option<bool> {
+        self.question.borrow().answer()
+    }
+
+    fn close(&mut self, approved: bool) {
+        self.question.borrow_mut().close();
+        println!("  {}", if approved { "allowed" } else { "refused" });
+    }
+}
+
+/// Voice mode asks on the badge: the talk key is yes, Esc is no, silence is no.
+#[cfg(windows)]
+fn key_confirm(
+    monitor: std::rc::Rc<win::monitor::Monitor>,
+    replay: std::rc::Rc<std::cell::RefCell<Vec<freefall_client_core::safety::UserEvent>>>,
+    badge: std::rc::Rc<win::overlay::Badge>,
+    key_name: String,
+) -> freefall_client_core::safety::Confirmer {
+    use freefall_client_core::safety::UserEventKind;
+    use freefall_client_core::voice::{TalkEdge, VoiceState};
+    use std::time::{Duration, Instant};
+
+    const POLL: Duration = Duration::from_millis(30);
+    Box::new(move |summary, wait| {
+        // Say where the keys would go: the planner may have the wrong window in front.
+        let front = win::probe::foreground_label();
+        let badge_text: String = format!("{}: {summary}", front.chars().take(18).collect::<String>());
+        let summary = &format!("{summary} [in front: {front}]");
+        println!(
+            "{}",
+            freefall_client_core::ask::question(summary, wait, &format!("press {key_name} for yes, Esc for no"))
+        );
+        badge.ask(&talk::ask_label(&badge_text, &key_name));
+        let _ = monitor.drain_talk(); // presses from before the question answer nothing
+        let deadline = Instant::now() + wait;
+        let answer = loop {
+            let edges = monitor.drain_talk();
+            let events = monitor.drain();
+            replay.borrow_mut().extend(
+                events
+                    .iter()
+                    .filter(|e| {
+                        matches!(
+                            e.kind,
+                            UserEventKind::KeyDown { escape: true } | UserEventKind::StopButton
+                        )
+                    })
+                    .copied(),
+            );
+            if let Some(yes) = talk::key_answer(&edges, &events) {
+                break Some(yes);
+            }
+            if Instant::now() >= deadline {
+                break None;
+            }
+            std::thread::sleep(POLL);
+        };
+        if answer == Some(true) {
+            // Swallow the release too: it is no end of an utterance.
+            let until = Instant::now() + Duration::from_secs(3);
+            while !monitor.drain_talk().contains(&TalkEdge::Up) && Instant::now() < until {
+                std::thread::sleep(POLL);
+            }
+        }
+        println!(
+            "  {}",
+            match answer {
+                Some(true) => "allowed",
+                Some(false) => "refused",
+                None => "no answer: refused",
+            }
+        );
+        badge.show(VoiceState::Working);
+        answer == Some(true)
+    })
 }
 
 #[cfg(not(windows))]
@@ -92,6 +362,9 @@ fn real(_: &Args, _: impl FnMut(String)) -> Result<(), String> {
     let _ = RunHooks {
         target: FAKE_TARGET,
         user_events: Box::new(Vec::new),
+        confirm: None,
+        asker: None,
+        overlay: None,
     };
     Err("the real Windows backends run on Windows only; use --fake here".into())
 }
@@ -111,6 +384,39 @@ mod tests {
         );
         let private = runner::parse_args(&["--private".to_string(), "notepad".to_string()]).unwrap();
         assert!(disclosure(&private).contains("only the windows of notepad"));
+        assert!(!disclosure(&private).contains("microphone"), "no voice, no microphone");
+        let voice = runner::parse_args(&["--voice".to_string(), "--talk-key".to_string(), "f9".to_string()]).unwrap();
+        let said = disclosure(&voice);
+        assert!(
+            said.contains("While you hold F9, and only then, the microphone records"),
+            "{said}"
+        );
+        assert!(
+            said.contains("--stt") && said.contains("cloud service"),
+            "where the voice may go is said"
+        );
+    }
+
+    #[test]
+    fn an_open_microphone_is_disclosed_with_who_hears_it() {
+        let args = |list: &[&str]| runner::parse_args(&list.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap();
+        let free = disclosure(&args(&["--hands-free"]));
+        assert!(free.contains("microphone stays open") && free.contains("Ctrl+Shift+F9"));
+        assert!(free.contains("saying yes does nothing") && !free.contains("bills"));
+        let live = args(&["--live", "--live-consent"]);
+        let said = disclosure(&live);
+        for want in [
+            "LIVE",
+            "Google",
+            "bills your API key",
+            "after 120 s",
+            "900 s",
+            "saying yes does nothing",
+        ] {
+            assert!(said.contains(want), "{want}: {said}");
+        }
+        let consent = open_mic_consent(live.open_mic.as_ref().unwrap()).unwrap();
+        assert_eq!(consent, Consent::live("Google"));
     }
 
     #[test]

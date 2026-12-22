@@ -100,6 +100,9 @@ pub fn run_real(a: &Args, output: impl FnMut(String)) -> Result<(), String> {
         // Unused without --private (full screen binds nothing).
         target: real.target.unwrap_or(FAKE_TARGET),
         user_events: user_monitor(monitor),
+        confirm: None,
+        asker: None,
+        overlay: None,
     };
     runner::run_with_output(CLIENT_NAME, a, real.backends, hooks, output)
 }
@@ -121,6 +124,14 @@ pub fn main() -> i32 {
             return 2;
         }
     };
+    if a.voice || a.open_mic.is_some() {
+        eprintln!("--voice, --hands-free and --live are not in the Linux client yet");
+        return 2;
+    }
+    if a.mode == Mode::Drive && !a.fake {
+        eprintln!("drive mode is not verified on the Linux client yet");
+        return 2;
+    }
     let print = |line: String| println!("{line}");
     let result = if a.fake {
         let backends = fakes::backends(a.private.as_ref().map(|_| FAKE_TARGET)).0;

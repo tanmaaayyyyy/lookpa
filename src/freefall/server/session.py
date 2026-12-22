@@ -19,10 +19,11 @@ from .. import draw, instant
 from ..app_notes import AppNotes
 from ..audio.local_speech import LocalSpeechError, is_local
 from ..audio.early import EarlyTranscriber, early_enabled
+from ..audio.partials import PartialStarter, partials_enabled, same_words
 from ..audio.stt import AudioTooLong, MissingSTTKey, make_stt, voice_stays_local
 from ..audio.utterance import clean_transcript, heard_speech, is_stop
 from ..brain import BrainConfig
-from ..brain.prompt import BACKGROUND_HINT
+from ..brain.prompt import BACKGROUND_HINT, WINDOWS_BACKGROUND_HINT, WINDOWS_DRIVE_HINT
 from ..commands import PIXELS
 from ..config import split_spec
 from ..platforms import PLATFORMS, resolve_platform  # `platform` in session.create (platforms.py)
@@ -45,7 +46,7 @@ MODES = {"dry-run", "background", "drive", "guide"}
 GUIDE_HISTORY = 6  # earlier question/answer pairs a Guide follow-up sees
 # Planners with a local process to start before the first request (Codex's
 # app-server). HTTP providers already reuse one pooled connection.
-WARM_VENDORS = {"chatgpt", "codex"}
+WARM_VENDORS = {"chatgpt", "codex", "claude-cli", "claude-code"}
 TASK_HISTORY = 6  # earlier requests and how they ended, for follow-ups ("that game", "under that")
 HISTORY_TTL_S = 30 * 60  # an earlier task is context for half an hour
 MAX_MEMORY_CHARS = 2000
@@ -198,6 +199,8 @@ def failure_note(result, message: str) -> str:
     return message
 
 
+BUSY_MESSAGE = "Still working on the last request. Say stop (or press Esc twice), then ask again."
+
 # Longest push to talk transcribed (24 kHz PCM16 in the buffer); also DeepSeek's cap.
 MAX_TALK_S = 120
 
@@ -249,6 +252,11 @@ class Session:
         # (audio/early.py); one per recording, handed to listen() at the end.
         # It only transcribes: nothing is planned or run before the release.
         self.early = None
+        # Starts the task from a stable partial transcript while the keys are
+        # still held (audio/partials.py); `partial_text` is what it started with.
+        self.partials = None
+        self.partial_text = None
+        self.partial_t = None  # time.monotonic of that start, for telemetry
         self.warming = None  # the chosen provider getting ready (warm_provider)
         self.display = 0
         self.live = None
@@ -514,8 +522,13 @@ class Session:
         if self.early is not None:
             self.early.cancel()
             self.early = None
+        if self.partials is not None:
+            self.partials.cancel()
+        self.partials = None
+        self.partial_text = None
 
     def feed_early(self, payload):
+        self.feed_partials()
         if self.early is None:
             try:
                 if not early_enabled(self.cfg):
@@ -524,6 +537,46 @@ class Session:
             except Exception:
                 return  # a bad setting or STT: transcribe at release as before
         self.early.feed(payload, self.audio)
+
+    def feed_partials(self):
+        """Act while still talking: Background mode only (Drive types into the
+        real desktop, where the held talk key would be a Ctrl or Alt)."""
+        if self.partials is None:
+            if self.partial_text is not None or self.mode != "background" or self.turn_busy():
+                return
+            try:
+                if not partials_enabled(self.cfg):
+                    return
+                self.partials = PartialStarter(make_stt(self.cfg.stt, self.cfg), 24000, self.start_from_partial)
+            except Exception:
+                return  # a bad setting or STT: transcribe at release as before
+        self.partials.feed(lambda: bytes(self.audio))
+
+    async def start_from_partial(self, text):
+        if is_stop(text) or self.turn_busy():
+            return
+        try:
+            await self.start(text, user=True)
+        except Exception:
+            return  # refused (no key, wrong mode ...): the release path reports it
+        self.partial_text, self.partial_t = text, time.monotonic()
+        if self.telemetry:
+            self.telemetry.event("stt_partial_start", words=len(text.split()))
+
+    async def reconcile_partial(self, text):
+        """The final transcript after a task started from a partial. True when
+        it was handled here."""
+        started, self.partial_text = self.partial_text, None
+        if started is None:
+            return False
+        if same_words(started, text):
+            return True
+        b = self.planning
+        if self.job is not None and not self.job.done() and b is not None:
+            b.task_from_partial = True
+            b.add_utterance(text)  # "The user finished speaking; full request: ..."
+            return True
+        return False  # it already ended: the full request is a new task
 
     async def listen(self, pcm, early=None):
         try:
@@ -542,6 +595,7 @@ class Session:
             # those are not a request, so nothing is planned for them.
             text = clean_transcript(text)
             if not text:
+                self.partial_text = None
                 await self.emit("error", code="audio", message="No speech heard")
                 return
             failure = "Speech recognized. Task did not start."
@@ -550,6 +604,14 @@ class Session:
                 # a task runs (a new task would only be refused as busy).
                 failure = "Heard stop. Could not stop the task."
                 await self.stop()
+                return
+            if await self.reconcile_partial(text):
+                return
+            if self.turn_busy():
+                # A new request cannot start while a task runs: say so, and how
+                # to proceed, instead of the generic "task did not start".
+                failure = BUSY_MESSAGE
+                await self.emit("error", code="busy", message=BUSY_MESSAGE)
                 return
             if not self.guard_tripped():
                 await self.start(text, user=True)  # spoken by the user
@@ -581,6 +643,8 @@ class Session:
         except Exception as exc:
             self.last_error = f"{type(exc).__name__}: {exc}"[:300]  # local only, for logs and benches
             await self.emit("error", code="audio", message=failure or _transcription_error(self.cfg.stt, exc))
+        finally:
+            self.partial_text = None
 
     async def receive(self, msg):
         if isinstance(msg, bytes):
@@ -642,6 +706,9 @@ class Session:
                 # were released (instant commands).
                 self.request_pointer = _point(d.get("pointer"))
                 early, self.early = self.early, None
+                if self.partials is not None:
+                    self.partials.cancel()
+                    self.partials = None
                 self.transcription = asyncio.create_task(self.listen(bytes(self.audio), early))
                 self.audio.clear()
             case "input.text.append":
@@ -848,6 +915,10 @@ class Session:
         )
         if planning and not self.local and self.mode == "background" and resolve_platform(self.platform) == "macos":
             b.hints.append(BACKGROUND_HINT)
+        if planning and not self.local and self.mode == "background" and resolve_platform(self.platform) == "windows":
+            b.hints.append(WINDOWS_BACKGROUND_HINT)
+        if planning and not self.local and self.mode == "drive" and resolve_platform(self.platform) == "windows":
+            b.hints.append(WINDOWS_DRIVE_HINT)
         if planning and self.draw_notes:
             b.hints.extend(self.draw_notes)
             self.draw_notes = []
@@ -935,6 +1006,11 @@ class Session:
             intent = instant.match(
                 text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
             )
+            # The Windows and Linux clients have no launcher for an `open`
+            # line, so the model opens it on screen (the Start menu).
+            no_launcher = self.platform in ("windows", "linux") and (mode or self.mode) != "dry-run"
+            if intent is not None and intent.kind == "open" and no_launcher:
+                intent = None
             if intent is not None:
                 return self.start_instant(text, intent, mode, decider, user=user)
         self.require_key(provider or self.cfg.provider)
@@ -1173,7 +1249,10 @@ class Session:
             raise ValueError("live mode is off while voice stays on this Mac")
         backend = None
         try:
-            backend = make_backend(spec, cfg, silence_ms=cfg.live_silence_ms)
+            # OpenAI answers in text unless asked for speech; the others always speak.
+            asks = split_spec(spec)[0] in ("openai", "openai-realtime", "realtime")
+            voice = {"speak": True} if speak and asks else {}
+            backend = make_backend(spec, cfg, silence_ms=cfg.live_silence_ms, **voice)
             grounder = None
             if cfg.grounder:
                 try:

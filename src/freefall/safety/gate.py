@@ -41,7 +41,7 @@ empty too. Everything else takes the normal path.
 which still ask; deny rules still apply.
 
 `platform` is the client's OS (session.create; None: the brain's own OS).
-On Windows and Linux, Shift+Delete confirms and ctrl navigation combos skip
+On Windows and Linux, Delete and Shift+Delete confirm and ctrl navigation combos skip
 the risk check; the Windows shell deny rules apply to a Windows client.
 
 In dry-run nothing is injected, so `confirm` verdicts are reported as
@@ -155,9 +155,13 @@ WINDOWS_DENY_TEXT = re.compile(
         )""",
     re.I | re.X,
 )
-# Windows: Shift+Delete deletes files without the Recycle Bin. Locking and
-# Run do not ask; closing does (CLOSE_COMBOS below).
-WINDOWS_CONFIRM_COMBOS = [{"shift", "forwarddelete"}]
+# Windows: Shift+Delete deletes files without the Recycle Bin, and Delete
+# alone moves the selected files in Explorer, on the desktop or in a Linux
+# file manager to the Recycle Bin / Trash. The model cannot tell a text field
+# from a file list by the key, so Delete asks everywhere on Windows and Linux
+# (in text it only costs a confirmation). Locking and Run do not ask; closing
+# does (CLOSE_COMBOS below).
+WINDOWS_CONFIRM_COMBOS = [{"shift", "forwarddelete"}, {"forwarddelete"}]
 # Quitting an app and closing a window or tab can lose unsaved work and
 # whatever the window held, and the model cannot see what that is: these ask
 # at any risk score, like deleting, and also with confirmations off (the

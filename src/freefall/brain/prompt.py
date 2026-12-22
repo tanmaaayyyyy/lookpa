@@ -144,6 +144,28 @@ BACKGROUND_HINT = (
     "typing or pressing keys there."
 )
 
+# Windows Background posts keys to one window: modifiers cannot be held there.
+WINDOWS_BACKGROUND_HINT = (
+    "Mode: background on Windows. Keys reach only the shared app's window. Windows does not report keyboard "
+    'focus here, so always type with type #N "text" naming the text field from the element list (it types at '
+    "the caret); plain type and key presses with no element are refused. Shortcuts with Ctrl, Alt, Shift or Win "
+    "are refused, except press ctrl+a (select all) in a text field. Clicks and drags do not select text here: "
+    "never use them to select. To replace a field's text: press ctrl+a, then type #N \"new text\" (typing over "
+    "the selection replaces it). To clear it: press ctrl+a, then press backspace. Only replace or clear text when "
+    "the user asked for it; otherwise type at the caret. "
+    "The request was spoken and may be misheard by speech-to-text (for example 'right' for 'write', "
+    "'node pad' or 'load pad' for Notepad): read it as the user most likely meant."
+)
+
+# Windows Drive acts on the real desktop: the wrong window in front gets the keys.
+WINDOWS_DRIVE_HINT = (
+    "Mode: drive on Windows. You control the real mouse and keyboard on the visible desktop. To open or switch to "
+    "an app, press win, type the app's name, then press return (a wide search also finds Settings pages); never "
+    "use alt+tab or guess which window is behind. Before typing text or pressing return, look at the screenshot: "
+    "the window you want must be in front. If it is not, open it first and wait. A question bar may ask the user "
+    "to press Right Ctrl or Esc: that is for the user only, never press those keys or type y for it."
+)
+
 GRID_NOTE = "coordinates are on a 0-1000 grid over the attached screenshot: 0 0 is top-left, 1000 1000 bottom-right"
 
 POINT_PROMPT = """

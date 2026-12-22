@@ -94,8 +94,11 @@ const CONFIRM_COMBOS: &[&[&str]] = &[
     &["cmd", "shift", "delete"],
     &["cmd", "option", "delete"],
 ];
-// Windows: Shift+Delete deletes files without the Recycle Bin.
-const WINDOWS_CONFIRM_COMBOS: &[&[&str]] = &[&["shift", "forwarddelete"]];
+// Windows: Shift+Delete deletes files without the Recycle Bin, and Delete
+// alone moves the selected files (Explorer, the desktop, a Linux file manager)
+// to the Recycle Bin / Trash. The key cannot tell a text field from a file
+// list, so Delete asks everywhere on Windows and Linux.
+const WINDOWS_CONFIRM_COMBOS: &[&[&str]] = &[&["shift", "forwarddelete"], &["forwarddelete"]];
 // Send shortcuts: Cmd+Return (Mail, Messages, Slack, Gmail, Outlook), Mail's
 // Cmd+Shift+D; Windows and Linux: Ctrl+Enter and Alt+S.
 const SEND_COMBOS: &[&[&str]] = &[&["cmd", "return"], &["cmd", "shift", "d"]];
@@ -370,6 +373,14 @@ mod tests {
         let v = win.rule_check(&press(&["rightcontrol", "return"]), &[]).unwrap();
         assert_eq!(v.reason, "sends: control+return");
         assert!(win.rule_check(&press(&["shift", "forwarddelete"]), &[]).is_some());
+        let v = win.rule_check(&press(&["forwarddelete"]), &[]).unwrap();
+        assert_eq!(
+            (v.action, v.reason.as_str()),
+            (Action::Confirm, "deletes: forwarddelete")
+        );
+        let linux = Rules::new(Platform::Linux);
+        assert!(linux.rule_check(&press(&["forwarddelete"]), &[]).is_some());
+        assert!(mac.rule_check(&press(&["forwarddelete"]), &[]).is_none());
     }
 
     #[test]

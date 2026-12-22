@@ -51,6 +51,24 @@ from ..platforms import resolve_platform
 from .prompt import build_context, system_prompt
 from .stream_guard import StreamGuard
 
+# Waits before each retry of a model call that was busy or timed out (no
+# command of the turn had been parsed, so nothing can run twice).
+TURN_RETRY_DELAYS = (1.5, 4.0)
+TRANSIENT_MODEL_ERROR = re.compile(
+    r"\bHTTP (429|500|502|503|504|529)\b|overloaded|unavailable|rate.?limit|timed? ?out|timeout|"
+    r"busy|resource_exhausted|connection (reset|aborted)",
+    re.I,
+)
+
+
+def transient_model_error(exc: BaseException) -> bool:
+    """A busy server (429/5xx) or a timeout: worth another try. A bad key,
+    a missing model or a refused request is not."""
+    if isinstance(exc, (asyncio.TimeoutError, TimeoutError)):
+        return True
+    return bool(TRANSIENT_MODEL_ERROR.search(f"{type(exc).__name__} {exc}"))
+
+
 DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
 # How long a run or batch that ends on an error, a cancel or a closed
 # connection waits for the move back and release that let go of the mouse.
@@ -322,6 +340,7 @@ class Brain:
         self.last_point = None  # PointResult of the last `point` line
         self._inspected = False  # guide: this turn asked to inspect, so another turn follows
         self._showed = False  # guide: this turn had a line that was not refused
+        self._turn_queued = False  # a command of this turn was parsed: never retry it
         self._refused_turn = False  # background: a global shortcut was refused, skip the rest of the turn
         # Mouse drawing this turn (commands.MAX_STROKES_PER_TURN, MAX_STROKE_POINTS):
         # strokes started, move points in the stroke held now, and whether a
@@ -967,6 +986,8 @@ class Brain:
         else:
             verdict = await self._finalize(cmd, await assessment)
         timing.extra["verdict"] = verdict.action
+        if verdict.action == "deny":
+            timing.extra["deny_reason"] = verdict.reason
         if verdict.fast:
             timing.extra["risk_backend"] = verdict.backend
         if verdict.risk is not None:
@@ -1223,7 +1244,42 @@ class Brain:
 
     # ------------------------------------------------------------------- turn
     async def _turn(self, turn: int) -> tuple[int, bool]:
-        """Run one planner turn. Returns (#commands, stopped_early)."""
+        """Run one planner turn, retrying a busy or timed-out model call.
+        Returns (#commands, stopped_early). A retry happens only while no
+        command of this turn was parsed, so no action can ever repeat."""
+        feedback, images = list(self.feedback), list(self.extra_images)
+        for attempt in range(len(TURN_RETRY_DELAYS) + 1):
+            self._turn_queued = False
+            try:
+                return await self._turn_once(turn)
+            except Exception as exc:
+                if (
+                    attempt >= len(TURN_RETRY_DELAYS)
+                    or self._turn_queued
+                    or not self._model_failed
+                    or not transient_model_error(exc)
+                    or self.killswitch.stopped
+                    or self.interrupted.is_set()
+                ):
+                    raise
+                delay = TURN_RETRY_DELAYS[attempt]
+                self.print(f"model busy, retrying in {delay:g} s ({attempt + 1}/{len(TURN_RETRY_DELAYS)})")
+                self._log("turn_retry", turn=turn, attempt=attempt + 1, error=error_text(exc, limit=200))
+                if not await self._backoff(delay):
+                    raise
+                self.feedback, self.extra_images = list(feedback), list(images)
+
+    async def _backoff(self, delay: float) -> bool:
+        """Wait `delay` s; False when a stop or interrupt ends the wait early."""
+        end = self.clock.now() + delay
+        while self.clock.now() < end:
+            if self.killswitch.stopped or self.interrupted.is_set():
+                return False
+            await asyncio.sleep(min(0.1, max(0.0, end - self.clock.now())))
+        return not (self.killswitch.stopped or self.interrupted.is_set())
+
+    async def _turn_once(self, turn: int) -> tuple[int, bool]:
+        """One attempt at a planner turn."""
         frames = self.ring.latest(self.cfg.frames_per_turn)
         frame = frames[-1]
         self.draw_budget.new_turn()
@@ -1363,6 +1419,7 @@ class Brain:
                     self._log("rejected", raw=p.raw, reason=p.reason)
                     continue
                 n_cmds += 1
+                self._turn_queued = True
                 t = ActionTiming(
                     turn=turn,
                     index=n_cmds,

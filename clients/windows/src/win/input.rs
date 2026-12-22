@@ -47,7 +47,8 @@ fn owned_by(h: HWND, target: TargetBinding) -> bool {
 /// The target's control that takes keys: the thread's focus window; when
 /// that is null (the app is in the background, so Windows reports no
 /// focus), the caret's window, then the thread's active window, then the
-/// topmost window. Each candidate must belong to the target.
+/// one visible text control among its children, then the topmost window
+/// ([`winlist::key_window`]). The result must belong to the target.
 fn focus_window(target: TargetBinding) -> Result<HWND, String> {
     let windows = probe::windows();
     let top = winlist::paint_order(&windows, target)
@@ -68,13 +69,21 @@ fn focus_window(target: TargetBinding) -> Result<HWND, String> {
         } else {
             [0; 3]
         };
-        let h = probe::hwnd(winlist::first_window(&candidates, top.0 as isize));
+        let h = probe::hwnd(winlist::key_window(&candidates, &probe::children(top), top.0 as isize));
         if !owned_by(h, target) {
             return Err("off_target_window".into());
         }
         Ok(h)
     }
 }
+
+/// Edit and RichEdit controls: select the range wparam..lparam (0, -1 = all).
+const EM_SETSEL: u32 = 0x00B1;
+
+/// A select-all went to the target's text box and nothing else was posted
+/// since: the next `type #N` replaces the field's text instead of appending
+/// (`type #N` writes through UI Automation, which ignores the selection).
+pub(super) static SELECTED_ALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn post(h: HWND, msg: u32, wparam: usize, lparam: isize) -> Result<(), String> {
     // SAFETY: PostMessageW copies the values; the window was checked to be the target's.
@@ -83,6 +92,9 @@ fn post(h: HWND, msg: u32, wparam: usize, lparam: isize) -> Result<(), String> {
 
 fn background(events: &[PlannedEvent], target: TargetBinding) -> Result<&'static str, String> {
     let msgs = background::messages(events)?;
+    if msgs.iter().any(|m| !matches!(m, Msg::Sleep { .. })) && !msgs.contains(&Msg::SelectAll) {
+        SELECTED_ALL.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
     let mut focus: Option<HWND> = None;
     for m in msgs {
         match m {
@@ -136,6 +148,17 @@ fn background(events: &[PlannedEvent], target: TargetBinding) -> Result<&'static
                     None => *focus.insert(focus_window(target)?),
                 };
                 post(h, background::WM_CHAR, unit as usize, 1)?;
+            }
+            Msg::SelectAll => {
+                let h = match focus {
+                    Some(h) => h,
+                    None => *focus.insert(focus_window(target)?),
+                };
+                if !winlist::is_text_class(&probe::class_name(h)) {
+                    return Err("background_shortcut: select all works only in a text box".into());
+                }
+                post(h, EM_SETSEL, 0, -1)?;
+                SELECTED_ALL.store(true, std::sync::atomic::Ordering::SeqCst);
             }
             Msg::Sleep { ms } => std::thread::sleep(Duration::from_millis(ms)),
         }
@@ -210,9 +233,14 @@ fn layout_fn(layout: HKL) -> impl Fn(char) -> Option<i16> {
 impl WinInput {
     fn drive(&mut self, events: &[PlannedEvent], target: Option<TargetBinding>) -> Result<&'static str, String> {
         // SAFETY: GetAsyncKeyState only reads key state.
-        keys::modifier_guard(
+        // The push-to-talk key is held while the agent acts: wait (bounded)
+        // for its release instead of refusing; other modifiers are refused.
+        keys::wait_for_talk_release(
             &|vk| unsafe { GetAsyncKeyState(vk as i32) } < 0,
             &keys::held_vks(&self.held),
+            super::monitor::talk_vk(),
+            keys::TALK_RELEASE_WAIT_MS,
+            &mut |ms| std::thread::sleep(Duration::from_millis(ms)),
         )?;
         if let Some(target) = target {
             // Private mode: the pointer and the keys stay on the bound app,
@@ -271,6 +299,12 @@ impl Input for WinInput {
             Mode::Drive => self.drive(events, target),
             Mode::DryRun | Mode::Guide => Err("bad_command: nothing is posted in this mode".into()),
         }
+    }
+
+    fn key_focus(&mut self, target: TargetBinding) -> Option<(String, String)> {
+        // Only a text control counts: the frame itself is no known target.
+        let h = focus_window(target).ok()?;
+        winlist::is_text_class(&probe::class_name(h)).then(|| ("field".to_string(), "text box".to_string()))
     }
 
     fn held(&self) -> Vec<String> {

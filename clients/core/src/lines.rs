@@ -15,11 +15,8 @@
 //! `type hello` arrive like that and must mean here what the brain checked.
 //! Element lines always arrive in the form above.
 //!
-//! TODO(draw): drawing on screen (box, circle, arrow, step, label, card, pen,
-//! marker, erase, clear, answer; `x-draw` in protocol/freefall-protocol.v1.json
-//! and docs/draw.md) is not implemented on Windows and Linux yet. These clients
-//! do not send the `draw` capability, so the brain sends them only `point` and
-//! the v1 ink lines; an overlay per display, the checks and `draw.event` come later.
+//! Drawing lines (box, circle, arrow, step, label, card, ...) are not input:
+//! the session hands them to [`crate::draw`] before this parser sees them.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Button {
@@ -165,7 +162,7 @@ fn is_quoted(s: &str) -> bool {
 /// The text of a line: quoted (`"` or `'`, with `\\ \" \' \n \t` escapes) or as
 /// written. An unknown escape stays as it is, so the client types exactly the
 /// text the brain checked.
-fn unquote(s: &str) -> Result<String, String> {
+pub(crate) fn unquote(s: &str) -> Result<String, String> {
     let s = s.trim();
     let Some(quote) = s.chars().next().filter(|c| matches!(c, '"' | '\'')) else {
         return Ok(s.into());

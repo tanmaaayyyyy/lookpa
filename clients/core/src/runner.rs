@@ -2,22 +2,37 @@
 //!
 //! ```text
 //! freefall-windows --fake [--brain ws://127.0.0.1:8765/v1/session] [--text "..."]
-//!                  [--mode dry-run|background|drive] [--private NAME] [--seconds N]
+//!                  [--mode dry-run|background|guide|drive [--drive-consent]]
+//!                  [--private NAME] [--seconds N]
+//!                  [--voice | --hands-free | --live --live-consent] [--talk-key KEY]
 //! ```
 //!
 //! Dry-run is the default. `--fake` uses the fake backends (fixture frame,
 //! scripted accessibility tree, input recorder): nothing on this machine is
 //! captured or touched. Without `--fake` the OS backends are used once they
-//! exist. A headless client denies every confirmation.
+//! exist. Risky steps are asked about in the console (or by the OS
+//! binary's own [`RunHooks::confirm`]); `--fake` runs deny them.
 
 use std::time::{Duration, Instant};
 
 use crate::backend::Backends;
 use crate::fakes;
+use crate::live::{self, LiveConfig, Speaker};
+use crate::openmic::{self, OpenMicIo};
 use crate::privacy::{CaptureScope, TargetBinding, private_display};
 use crate::protocol::{BrainEvent, DEFAULT_BRAIN_URL, Mode};
 use crate::session::{Client, ClientConfig, UserMonitor};
 use crate::transport::{Transport, WsTransport};
+use crate::voice::{self, VoiceIo};
+
+/// An open microphone instead of push to talk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenMic {
+    /// On-device speech-to-text, any planner.
+    HandsFree,
+    /// Voice and screen streamed to a realtime model (paid).
+    Live(LiveConfig),
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Args {
@@ -27,6 +42,14 @@ pub struct Args {
     pub private: Option<String>,
     pub fake: bool,
     pub seconds: u64,
+    /// Push to talk: stay connected, one task per utterance, until Esc twice.
+    pub voice: bool,
+    /// `--hands-free` or `--live`: stay connected with an open microphone.
+    pub open_mic: Option<OpenMic>,
+    /// The talk key's name (`--talk-key`); each OS client parses it.
+    pub talk_key: Option<String>,
+    /// `--drive-consent`: the user asks for Drive mode (the first-run screen still follows).
+    pub drive_consent: bool,
 }
 
 pub fn parse_args(args: &[String]) -> Result<Args, String> {
@@ -37,7 +60,12 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
         private: None,
         fake: false,
         seconds: 30,
+        voice: false,
+        open_mic: None,
+        talk_key: None,
+        drive_consent: false,
     };
+    let mut live = LiveFlags::default();
     let mut it = args.iter();
     while let Some(flag) = it.next() {
         let mut value = || it.next().cloned().ok_or(format!("{flag} needs a value"));
@@ -48,29 +76,99 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
             "--private" => a.private = Some(value()?),
             "--seconds" => a.seconds = value()?.parse().map_err(|_| "seconds must be a number")?,
             "--fake" => a.fake = true,
+            "--voice" => a.voice = true,
+            "--hands-free" => a.open_mic = Some(OpenMic::HandsFree),
+            "--live" => live.on = true,
+            "--live-consent" => live.consent = true,
+            "--live-provider" => live.provider = Some(value()?),
+            "--live-idle" => live.idle = Some(seconds(flag, &value()?)?),
+            "--live-max" => live.max = Some(seconds(flag, &value()?)?),
+            "--live-silent" => live.silent = true,
+            "--talk-key" => a.talk_key = Some(value()?),
+            "--drive-consent" => a.drive_consent = true,
             "--help" | "-h" => return Err(USAGE.into()),
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
     }
-    // TODO(drive): drive stays refused until (1) a consent flow exists and
-    // (2) the drive fixes from the #55 review have run on a real Windows
-    // desktop: held keys left out of the modifier guard and released on Esc
-    // twice, takeover, a cut-short SendInput and exit (plan::Held,
-    // Input::release_all, Client's Drop); takeover firing while a batch runs
-    // (Client::poll_user before every command); drive points and keys
-    // refused outside the target in Private mode (keys::require_on_target).
-    // All are built and tested with fakes; none has run on Windows yet.
-    if a.mode == Mode::Drive {
-        return Err("drive mode needs the app's consent flow, which this headless client does not have".into());
+    if live.on && a.open_mic.is_some() {
+        return Err("pick one of --hands-free and --live".into());
+    }
+    if let Some(cfg) = live.config()? {
+        a.open_mic = Some(OpenMic::Live(cfg));
+    }
+    if a.voice && a.open_mic.is_some() {
+        return Err("--voice is push to talk; leave it out with --hands-free or --live".into());
+    }
+    // Drive moves the real mouse and keys: it needs the explicit flag here, and
+    // the client binary shows the first-run consent screen (consent::ensure_console).
+    if a.mode == Mode::Drive && !a.drive_consent {
+        return Err("drive mode controls your real mouse and keyboard; add --drive-consent to allow it".into());
+    }
+    if a.drive_consent && a.mode != Mode::Drive {
+        return Err("--drive-consent only goes with --mode drive".into());
     }
     if a.text.as_ref().is_some_and(|text| text.trim().is_empty()) {
         return Err("--text needs a non-empty request".into());
     }
+    if (a.voice || a.open_mic.is_some()) && a.text.is_some() {
+        return Err("--voice, --hands-free and --live take requests by voice; leave out --text".into());
+    }
+    if a.talk_key.is_some() && !a.voice && a.open_mic.is_none() {
+        return Err("--talk-key needs --voice, --hands-free or --live".into());
+    }
     Ok(a)
 }
 
-pub const USAGE: &str =
-    "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] [--seconds N]";
+/// A whole number of seconds from 10 up to [`live::LONGEST_S`].
+fn seconds(flag: &str, text: &str) -> Result<Duration, String> {
+    match text.parse::<u64>() {
+        Ok(s) if (10..=live::LONGEST_S).contains(&s) => Ok(Duration::from_secs(s)),
+        _ => Err(format!("{flag} is a number of seconds from 10 to {}", live::LONGEST_S)),
+    }
+}
+
+#[derive(Default)]
+struct LiveFlags {
+    on: bool,
+    consent: bool,
+    provider: Option<String>,
+    idle: Option<Duration>,
+    max: Option<Duration>,
+    silent: bool,
+}
+
+impl LiveFlags {
+    fn config(self) -> Result<Option<LiveConfig>, String> {
+        let extra = self.consent || self.provider.is_some() || self.idle.is_some() || self.max.is_some() || self.silent;
+        if !self.on {
+            return if extra {
+                Err("the --live-... options only go with --live".into())
+            } else {
+                Ok(None)
+            };
+        }
+        let d = LiveConfig::default();
+        let cfg = LiveConfig {
+            provider: self.provider.unwrap_or(d.provider),
+            speak: !self.silent,
+            idle: self.idle.unwrap_or(d.idle),
+            max: self.max.unwrap_or(d.max),
+        };
+        let (who, _) =
+            live::company(&cfg.provider).ok_or("--live-provider is gemini-live:MODEL or openai-realtime:MODEL")?;
+        // The binary shows the first-run screen as well (consent::Consent::live).
+        if !self.consent {
+            return Err(format!(
+                "Live streams your voice and your screen to {who} and costs money; add --live-consent to allow it"
+            ));
+        }
+        Ok(Some(cfg))
+    }
+}
+
+pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide|drive [--drive-consent]] [--private NAME] \
+     [--seconds N] [--voice | --hands-free | --live --live-consent [--live-provider SPEC] [--live-idle S] [--live-max S] \
+     [--live-silent]] [--talk-key KEY]";
 
 /// The fake app instance `--private` binds to in fake runs.
 pub const FAKE_TARGET: TargetBinding = TargetBinding {
@@ -126,6 +224,13 @@ pub struct RunHooks {
     /// between brain messages and before every command (Esc twice stops
     /// everything, other input takes over).
     pub user_events: UserMonitor,
+    /// Asks the user before a risky step. None: every confirmation is refused.
+    pub confirm: Option<crate::safety::Confirmer>,
+    /// The open-microphone modes ask with this instead: it never blocks.
+    pub asker: Option<Box<dyn crate::safety::Asker>>,
+    /// Draws on screen and shows the Stop button. Only an overlay that
+    /// started is given here: the session then advertises `draw`.
+    pub overlay: Option<Box<dyn crate::draw::Overlay>>,
 }
 
 impl RunHooks {
@@ -134,7 +239,16 @@ impl RunHooks {
         RunHooks {
             target: FAKE_TARGET,
             user_events: Box::new(Vec::new),
+            confirm: None,
+            asker: None,
+            overlay: None,
         }
+    }
+
+    /// Ask in this console: y + Enter approves, anything else in time refuses.
+    pub fn console_confirm() -> crate::safety::Confirmer {
+        let mut asker = crate::ask::LineAsker::stdin();
+        Box::new(move |summary, wait| asker.ask(summary, wait, &mut |line| println!("{line}")))
     }
 }
 
@@ -165,8 +279,93 @@ pub fn run_with_output(
     if a.text.is_some() && a.seconds == 0 {
         return Err(TASK_TIMEOUT.into());
     }
+    let mut c = open_session(client_name, a, backends, hooks, &mut output)?;
+    let outcome = match &a.text {
+        None => Ok(()), // a connection check
+        Some(text) => {
+            c.send_text(text)?;
+            let start = Instant::now();
+            wait_for_task(&mut c, Duration::from_secs(a.seconds), || start.elapsed())
+        }
+    };
+    for r in &c.results {
+        output(format!(
+            "{} ok={} {}",
+            r.cmd_id,
+            r.ok,
+            r.error.as_deref().unwrap_or_default()
+        ));
+    }
+    for s in &c.said {
+        output(format!("say: {s}"));
+    }
+    end_session(&mut c, &mut output);
+    outcome
+}
+
+/// Push to talk (`--voice`): connect once, then one task per utterance until
+/// Esc twice. Command results and replies are printed as they come.
+pub fn run_voice_with_output(
+    client_name: &str,
+    a: &Args,
+    backends: Backends,
+    hooks: RunHooks,
+    io: VoiceIo,
+    mut output: impl FnMut(String),
+) -> Result<(), String> {
+    let mut c = open_session(client_name, a, backends, hooks, &mut output)?;
+    let outcome = voice::run_voice(&mut c, io, || true, &mut output);
+    end_session(&mut c, &mut output);
+    outcome
+}
+
+/// Hands-free (`--hands-free`) or Live (`--live`): connect once and keep the
+/// microphone open until Esc twice, or until Live reaches its limits.
+/// `speaker` plays Live's voice.
+pub fn run_open_mic_with_output(
+    client_name: &str,
+    a: &Args,
+    backends: Backends,
+    hooks: RunHooks,
+    io: OpenMicIo,
+    speaker: Option<Box<dyn Speaker>>,
+    mut output: impl FnMut(String),
+) -> Result<(), String> {
+    let kind = a.open_mic.clone().ok_or("--hands-free or --live is missing")?;
+    let mut c = open_session(client_name, a, backends, hooks, &mut output)?;
+    let outcome = match kind {
+        OpenMic::HandsFree => openmic::run_hands_free(&mut c, io, openmic::IDLE_MUTE, || true, &mut output),
+        OpenMic::Live(cfg) => live::run_live(&mut c, io, speaker, &cfg, || true, &mut output),
+    };
+    end_session(&mut c, &mut output);
+    outcome
+}
+
+/// Exit: let go of anything the agent still holds (the Drop does it too, for
+/// error paths; this one reports what was released).
+fn end_session<T: Transport>(c: &mut Client<T>, output: &mut impl FnMut(String)) {
+    let released = c.release_input();
+    if c.stopped() {
+        output("stopped: Esc pressed twice".into());
+    }
+    if !released.is_empty() {
+        output(format!("released: {}", released.join(", ")));
+    }
+}
+
+/// Bind the Private-mode target, connect, create the session and send the
+/// first frame.
+fn open_session(
+    client_name: &str,
+    a: &Args,
+    backends: Backends,
+    hooks: RunHooks,
+    output: &mut impl FnMut(String),
+) -> Result<Client<WsTransport>, String> {
     let mut cfg = ClientConfig::new(client_name);
     cfg.mode = a.mode;
+    cfg.drive_consent = a.mode == Mode::Drive && a.drive_consent;
+    cfg.live = matches!(a.open_mic, Some(OpenMic::Live(_)));
     if let Some(name) = &a.private {
         // Select once. Capture still checks the bound instance on every frame.
         let display = if cfg.platform.as_deref() == Some("windows") {
@@ -188,38 +387,19 @@ pub fn run_with_output(
     let t = WsTransport::connect(&a.brain, Duration::from_secs(5))?;
     let mut c = Client::new(cfg, t, backends);
     c.set_user_monitor(hooks.user_events);
+    if let Some(confirm) = hooks.confirm {
+        c.set_confirmer(confirm);
+    }
+    if let Some(asker) = hooks.asker {
+        c.set_asker(asker);
+    }
+    if let Some(overlay) = hooks.overlay {
+        c.set_overlay(overlay);
+    }
     let created = c.start(Duration::from_secs(5))?;
     output(format!("session {} with {}", created.session, created.brain));
     c.capture_once()?;
-    let outcome = match &a.text {
-        None => Ok(()), // a connection check
-        Some(text) => {
-            c.send_text(text)?;
-            let start = Instant::now();
-            wait_for_task(&mut c, Duration::from_secs(a.seconds), || start.elapsed())
-        }
-    };
-    // Exit: let go of anything the agent still holds (the Drop does it too,
-    // for error paths; this one reports what was released).
-    let released = c.release_input();
-    for r in &c.results {
-        output(format!(
-            "{} ok={} {}",
-            r.cmd_id,
-            r.ok,
-            r.error.as_deref().unwrap_or_default()
-        ));
-    }
-    for s in &c.said {
-        output(format!("say: {s}"));
-    }
-    if c.stopped() {
-        output("stopped: Esc pressed twice".into());
-    }
-    if !released.is_empty() {
-        output(format!("released: {}", released.join(", ")));
-    }
-    outcome
+    Ok(c)
 }
 
 /// Answer the brain until the task ends. `Ok` when it is done or the user
@@ -248,7 +428,7 @@ fn wait_for_task<T: Transport>(
         if let Some(BrainEvent::TaskUpdated(t)) = event {
             match t.state.as_str() {
                 "done" => return Ok(()),
-                "stopped" => return Err("task stopped".into()),
+                "stopped" => return Err(stop_message(&c.log)),
                 _ => {}
             }
         }
@@ -265,9 +445,35 @@ fn wait_for_task<T: Transport>(
     Err(TASK_TIMEOUT.into())
 }
 
+/// "task stopped", plus the brain's own reason when it sent one (its last
+/// `error` event, logged as "brain error <code>: <message>").
+fn stop_message(log: &[String]) -> String {
+    let reason = log
+        .iter()
+        .rev()
+        .find_map(|l| l.strip_prefix("brain error "))
+        .and_then(|l| l.split_once(": ").map(|(_, m)| m.trim()))
+        .map(|m| m.strip_prefix("Task stopped: ").unwrap_or(m))
+        .filter(|m| !m.is_empty() && *m != "Task stopped");
+    match reason {
+        Some(m) => format!("task stopped: {m}"),
+        None => "task stopped".into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stopped_task_shows_the_brains_reason() {
+        let log = vec![
+            "brain error task: Task stopped: command failed or denied".to_string(),
+            "other".to_string(),
+        ];
+        assert_eq!(stop_message(&log), "task stopped: command failed or denied");
+        assert_eq!(stop_message(&[]), "task stopped");
+    }
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
@@ -316,7 +522,53 @@ mod tests {
     }
 
     #[test]
-    fn dry_run_is_the_default_and_drive_is_refused() {
+    fn voice_takes_no_text_and_a_talk_key_needs_voice() {
+        let a = parse_args(&s(&["--voice", "--mode", "background", "--private", "notepad"])).unwrap();
+        assert!(a.voice && a.talk_key.is_none() && a.text.is_none());
+        let a = parse_args(&s(&["--voice", "--talk-key", "f9"])).unwrap();
+        assert_eq!(a.talk_key.as_deref(), Some("f9"));
+        assert!(parse_args(&s(&["--voice", "--text", "type hello"])).is_err());
+        assert!(parse_args(&s(&["--talk-key", "f9"])).is_err());
+        assert!(parse_args(&s(&["--voice", "--talk-key"])).is_err());
+        assert!(!parse_args(&s(&[])).unwrap().voice, "voice is opt-in");
+    }
+
+    #[test]
+    fn live_needs_its_own_consent_and_has_limits() {
+        let live = |extra: &[&str]| parse_args(&s(&[&["--live"], extra].concat()));
+        assert!(live(&[]).unwrap_err().contains("Google and costs money"));
+        assert!(
+            live(&["--live-provider", "openai-realtime:x"])
+                .unwrap_err()
+                .contains("OpenAI")
+        );
+        let a = live(&["--live-consent"]).unwrap();
+        assert_eq!(a.open_mic, Some(OpenMic::Live(LiveConfig::default())));
+        assert!(!a.voice);
+        assert!(live(&["--live-consent", "--live-provider", "qwen:x"]).is_err());
+        for bad in ["0", "9", "3601", "x", "-5"] {
+            assert!(live(&["--live-consent", "--live-max", bad]).is_err(), "{bad}");
+        }
+        assert!(live(&["--live-consent", "--hands-free"]).is_err());
+        assert!(
+            parse_args(&s(&["--live-consent"])).is_err(),
+            "consent alone starts nothing"
+        );
+        // Drive keeps its own consent in Live.
+        assert!(live(&["--live-consent", "--mode", "drive"]).is_err());
+        assert!(live(&["--live-consent", "--mode", "drive", "--drive-consent"]).is_ok());
+    }
+
+    #[test]
+    fn hands_free_is_an_open_microphone_without_push_to_talk() {
+        let a = parse_args(&s(&["--hands-free", "--talk-key", "f9"])).unwrap();
+        assert_eq!((a.open_mic, a.voice), (Some(OpenMic::HandsFree), false));
+        assert!(parse_args(&s(&["--hands-free", "--voice"])).is_err());
+        assert!(parse_args(&s(&["--hands-free", "--text", "x"])).is_err());
+    }
+
+    #[test]
+    fn dry_run_is_the_default_and_drive_needs_its_flag() {
         let a = parse_args(&s(&["--fake", "--text", "hi"])).unwrap();
         assert_eq!(
             (a.mode, a.fake, a.brain.as_str()),
@@ -324,6 +576,9 @@ mod tests {
         );
         assert!(parse_args(&s(&["--text", "  "])).is_err());
         assert!(parse_args(&s(&["--mode", "drive"])).is_err());
+        let d = parse_args(&s(&["--mode", "drive", "--drive-consent"])).unwrap();
+        assert_eq!((d.mode, d.drive_consent), (Mode::Drive, true));
+        assert!(parse_args(&s(&["--drive-consent"])).is_err());
         assert!(parse_args(&s(&["--mode"])).is_err());
         assert!(parse_args(&s(&["--bogus"])).is_err());
         assert_eq!(

@@ -55,12 +55,17 @@ impl KillSwitch {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UserEventKind {
-    KeyDown { escape: bool },
+    KeyDown {
+        escape: bool,
+    },
     KeyUp,
     MouseDown,
     MouseUp,
     MouseMove,
     Scroll,
+    /// A real click on the on-screen Stop button (the client's own overlay
+    /// decides what is real: not injected, not the agent's own input).
+    StopButton,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -97,6 +102,10 @@ impl InputArbiter {
         if e.tag == EVENT_TAG {
             return Decision::Ignore;
         }
+        if e.kind == UserEventKind::StopButton {
+            self.kill.trigger("Stop button clicked");
+            return Decision::KillAll;
+        }
         if let UserEventKind::KeyDown { escape: true } = e.kind {
             if self.kill.on_escape(e.t) {
                 return Decision::KillAll;
@@ -121,17 +130,50 @@ impl InputArbiter {
                     Decision::Ignore
                 }
             }
-            UserEventKind::KeyUp | UserEventKind::MouseUp => Decision::Ignore,
+            UserEventKind::KeyUp | UserEventKind::MouseUp | UserEventKind::StopButton => Decision::Ignore,
         }
     }
 }
 
-/// What a client without UI answers to `confirm.request`.
+/// How a client answers `confirm.request`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ConfirmPolicy {
+    /// A client without UI: every confirmation is refused.
     #[default]
     Deny,
     Approve,
+    /// Ask the user with the session's [`Confirmer`]; no confirmer, no answer
+    /// in time, or a stopped session all mean no.
+    Ask,
+}
+
+/// Asks the user about one risky step: `(summary, how long to wait)`. True
+/// only for an explicit yes.
+pub type Confirmer = Box<dyn FnMut(&str, std::time::Duration) -> bool>;
+
+/// Asks without blocking, for the open-microphone modes: audio, a spoken
+/// "stop", Esc twice and the Stop button keep working while a question is
+/// open. The answer comes from a physical key only, never from speech.
+pub trait Asker {
+    /// Show the question. Keys pressed before this answer nothing.
+    fn open(&mut self, summary: &str, wait: std::time::Duration);
+    /// The key the user pressed since `open`: yes, no, or nothing yet.
+    fn answer(&mut self) -> Option<bool>;
+    /// The question is over (answered, out of time or withdrawn).
+    fn close(&mut self, approved: bool);
+}
+
+/// How long a client waits for the user's answer before it says no.
+pub const ASK_SECONDS: f64 = 15.0;
+
+/// The wait for one request: the brain's countdown, at most [`ASK_SECONDS`].
+pub fn ask_wait(countdown_s: f64) -> std::time::Duration {
+    let s = if countdown_s.is_finite() && countdown_s > 0.0 {
+        countdown_s.min(ASK_SECONDS)
+    } else {
+        ASK_SECONDS
+    };
+    std::time::Duration::from_secs_f64(s)
 }
 
 /// May a command with `cmd_mode` run in a session in `session_mode`?
@@ -226,5 +268,9 @@ mod tests {
         );
         assert!(check_mode(Mode::Guide, Some(Mode::Guide), true, true).is_err());
         assert_eq!(ConfirmPolicy::default(), ConfirmPolicy::Deny);
+        assert_eq!(ask_wait(60.0).as_secs(), 15, "capped");
+        assert_eq!(ask_wait(3.0).as_secs(), 3);
+        assert_eq!(ask_wait(f64::NAN).as_secs(), 15);
+        assert_eq!(ask_wait(-1.0).as_secs(), 15);
     }
 }

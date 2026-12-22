@@ -75,6 +75,8 @@ def _key_vendor(spec: str) -> str | None:
         "whisper-local",
         "chatgpt",
         "codex",
+        "claude-cli",
+        "claude-code",
         "parakeet",
         "canary",
         "whisper",
@@ -604,6 +606,31 @@ def _port_open(host: str, port: int) -> bool:
         return s.connect_ex((host, port)) == 0
 
 
+def cmd_claude_login(args) -> int:
+    """Check `claude auth status`; when signed out, open the official `claude auth login` in its own window.
+    Freefall never sees the sign-in: the official program completes it and keeps it."""
+    from . import accounts
+
+    cli = accounts.CLIS[1]
+    state = accounts.check(cli)
+    if state == accounts.MISSING:
+        print("Claude Code was not found. Install it: https://code.claude.com/docs/en/setup , then run this again.")
+        return 1
+    if state == accounts.SIGNED_IN:
+        print("Claude is signed in. Start Freefall with it:  freefall serve --provider claude-cli:sonnet")
+        return 0
+    print(f"Claude is not signed in ({state}). Opening the official sign-in; finish it there.")
+    if not accounts.login(cli):
+        print("Could not open the sign-in. Run `claude auth login` yourself in a terminal.")
+        return 1
+    state = accounts.check(cli)
+    if state == accounts.SIGNED_IN:
+        print("Signed in. Start Freefall with it:  freefall serve --provider claude-cli:sonnet")
+        return 0
+    print("Not signed in yet. Run `freefall claude-login` again after finishing the sign-in.")
+    return 1
+
+
 def cmd_doctor(args) -> int:
     cfg = _config_from_args(args)
     print(f"freefall {__version__} doctor\n")
@@ -726,7 +753,13 @@ async def _run_async(args, cfg: Config) -> int:
     from .clock import SessionClock
     from .decide import get_decider
     from .providers import get_provider
-    from .providers._http import aclose_all
+    from .providers._http import aclose_all as _aclose_http
+    from .providers.claude_cli import shutdown as _stop_claude
+
+    async def aclose_all() -> None:
+        await _aclose_http()
+        await _stop_claude()  # the Claude Code planner's spare process, if one was started
+
     from .safety import KillSwitch, SafetyGate, terminal_confirm
     from .tasks import TaskStore
     from .telemetry import Telemetry
@@ -1280,6 +1313,9 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--stt", help="check this speech-to-text spec instead of the configured one (e.g. whisper-local)")
     d.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
     d.set_defaults(func=cmd_doctor)
+
+    cl = sub.add_parser("claude-login", help="sign in to your Claude plan (official `claude auth login`) to use claude-cli:")
+    cl.set_defaults(func=cmd_claude_login)
 
     m = sub.add_parser("models", help="list a provider's public models (OpenRouter, Vercel AI Gateway); no key is sent")
     m.add_argument("--config", help="TOML config path")

@@ -1315,3 +1315,38 @@ def test_live_start_error_hides_proxy_passwords_with_slash_or_at(monkeypatch, ca
     for text in (shown, log):
         assert "InvalidProxy" in text and "127.0.0.1:9" in text
         assert "Pr0xy" not in text and "S3cret" not in text, text
+
+
+@pytest.mark.parametrize(("said", "busy", "stops"), [("Stop.", True, 1), ("Stop.", False, 0), ("yes, do it", True, 0)])
+def test_a_spoken_stop_stops_running_work_without_the_model(said, busy, stops):
+    from freefall.live.agent import LiveAgent
+
+    async def run():
+        s = Session(Config(provider="fake:scripted", decider="local", live_provider="fake:fixture"))
+        s.emit, s.stop = AsyncMock(), AsyncMock()
+        s.turn_busy = lambda: busy
+        agent = LiveAgent(s, FakeLiveBackend(script=[]), None, None)
+        await agent._on_event(LiveEvent("transcript_in", text=said, final=True))
+        return s.stop.await_count
+
+    assert asyncio.run(run()) == stops
+
+
+@pytest.mark.parametrize("speak", [True, False])
+def test_live_start_asks_openai_for_speech_only_when_the_client_plays_it(monkeypatch, speak):
+    seen = {}
+
+    def make(spec, cfg, **kw):
+        seen.update(kw)
+        raise RuntimeError("far enough")
+
+    monkeypatch.setattr("freefall.live.make_backend", make)
+
+    async def run():
+        s = Session(Config(provider="fake:scripted", decider="local"))
+        s.emit = AsyncMock()
+        with pytest.raises(Exception, match="far enough"):
+            await s.live_start("openai-realtime:gpt-realtime-2.1", speak=speak)
+
+    asyncio.run(run())
+    assert seen.get("speak", False) is speak

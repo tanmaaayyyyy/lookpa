@@ -9,7 +9,7 @@
 //! and counts as the user's, which is the safe side. Background mode posts
 //! window messages that never pass through these hooks.
 
-use freefall_client_core::safety::{UserEvent, UserEventKind};
+use freefall_client_core::safety::{EVENT_TAG, UserEvent, UserEventKind};
 
 pub const WM_KEYDOWN: u32 = 0x0100;
 pub const WM_KEYUP: u32 = 0x0101;
@@ -89,6 +89,24 @@ pub fn mouse(wparam: u32, extra: usize, t: f64) -> Option<UserEvent> {
     })
 }
 
+/// A click on the on-screen Stop button. Only a real one counts: not input
+/// another program injected (`injected`, LLMHF_INJECTED), and never the
+/// agent's own (tagged). `on_button`: the click is inside the button.
+pub fn stop_click(wparam: u32, injected: bool, extra: usize, on_button: bool, t: f64) -> Option<UserEvent> {
+    let real = wparam == WM_LBUTTONDOWN && !injected && extra as i64 != EVENT_TAG;
+    (real && on_button).then_some(UserEvent {
+        kind: UserEventKind::StopButton,
+        tag: 0,
+        t,
+    })
+}
+
+/// Whether (x, y) is inside `rect` = [left, top, right, bottom]; an empty
+/// rect (the button is hidden) holds nothing.
+pub fn in_rect(rect: [i32; 4], x: i32, y: i32) -> bool {
+    x >= rect[0] && x < rect[2] && y >= rect[1] && y < rect[3]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -137,5 +155,43 @@ mod tests {
         assert_eq!(mouse(WM_MOUSEHWHEEL, 0, 0.0).unwrap().kind, UserEventKind::Scroll);
         assert!(mouse(0x0999, 0, 0.0).is_none());
         assert!(keyboard(0x0999, VK_ESCAPE, 0, 0.0).is_none());
+    }
+
+    #[test]
+    fn only_a_real_click_on_the_stop_button_stops() {
+        let btn = [100, 50, 200, 90];
+        assert!(in_rect(btn, 100, 50) && in_rect(btn, 199, 89));
+        assert!(!in_rect(btn, 200, 60) && !in_rect(btn, 150, 90) && !in_rect([0; 4], 0, 0));
+        let down = WM_LBUTTONDOWN;
+        assert_eq!(
+            stop_click(down, false, 0, true, 1.0).unwrap().kind,
+            UserEventKind::StopButton
+        );
+        assert!(
+            stop_click(down, true, 0, true, 1.0).is_none(),
+            "an injected click (another program)"
+        );
+        assert!(
+            stop_click(down, false, EVENT_TAG as usize, true, 1.0).is_none(),
+            "the agent's own click"
+        );
+        assert!(stop_click(down, true, EVENT_TAG as usize, true, 1.0).is_none());
+        assert!(stop_click(down, false, 0, false, 1.0).is_none(), "a click elsewhere");
+        assert!(
+            stop_click(WM_LBUTTONUP, false, 0, true, 1.0).is_none(),
+            "the press counts, not the release"
+        );
+        assert!(
+            stop_click(WM_RBUTTONDOWN, false, 0, true, 1.0).is_none(),
+            "only the left button"
+        );
+        let mut a = InputArbiter::new();
+        let e = stop_click(down, false, 0, true, 1.0).unwrap();
+        assert_eq!(
+            a.observe(e, false),
+            Decision::KillAll,
+            "it stops even when nothing is in flight"
+        );
+        assert!(a.kill.stopped());
     }
 }

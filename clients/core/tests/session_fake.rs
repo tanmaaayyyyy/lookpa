@@ -208,6 +208,40 @@ fn confirmations_are_denied_and_queries_never_read_other_apps() {
 }
 
 #[test]
+fn an_asking_client_answers_with_the_users_choice_and_a_stopped_one_says_no() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let (mut c, mut brain, _h) = session(Mode::DryRun, false);
+    let asked: Rc<RefCell<Vec<(String, u64)>>> = Rc::default();
+    let answers = Rc::new(RefCell::new(vec![false, true]));
+    let (log, next) = (asked.clone(), answers.clone());
+    c.set_confirmer(Box::new(move |summary, wait| {
+        log.borrow_mut().push((summary.to_string(), wait.as_secs()));
+        next.borrow_mut().pop().unwrap_or(false)
+    }));
+    assert_eq!(c.cfg.confirm, ConfirmPolicy::Ask);
+    for (id, approved) in [("k1", true), ("k2", false)] {
+        brain.say(
+            "confirm.request",
+            json!({"confirm_id": id, "summary": "press return (send)", "countdown_s": 60}),
+        );
+        c.pump(T).unwrap();
+        assert_eq!(
+            brain.expect("confirm.reply"),
+            json!({"confirm_id": id, "approved": approved})
+        );
+    }
+    assert_eq!(
+        *asked.borrow(),
+        vec![
+            ("press return (send)".to_string(), 15),
+            ("press return (send)".to_string(), 15)
+        ],
+        "asked each time, waiting at most 15 s"
+    );
+}
+
+#[test]
 fn private_background_session_acts_on_the_target_without_the_pointer() {
     let (mut c, mut brain, h) = session(Mode::Background, true);
     h.tree.borrow_mut().extend([
@@ -833,6 +867,38 @@ fn client_state_never_names_another_app() {
     assert_eq!(brain.expect("client.state")["frontmost_app"], Value::Null);
     c.send_state(vec![], Point { x: 1.0, y: 2.0 }, Some(APP)).unwrap();
     assert_eq!(brain.expect("client.state")["frontmost_app"], json!("FixtureApp"));
+}
+
+#[test]
+fn a_background_client_tells_the_brain_where_keys_land() {
+    let (mut c, mut brain, h) = session(Mode::Background, true);
+    h.tree.borrow_mut().push(button("Search", [600, 300, 80, 30], true));
+    // Unknown focus: no state is sent at all.
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+    brain.expect("ax.elements");
+    *h.key_focus.borrow_mut() = Some(("field".into(), "text box".into()));
+    command(
+        &mut brain,
+        &mut c,
+        json!([{"cmd_id": "c_000000000001", "line": "click 640 360", "frame_seq": 1}]),
+    );
+    assert!(c.capture_once().unwrap());
+    let state = brain.expect("client.state");
+    assert_eq!(state["ax_focus"]["role"], json!("field"));
+    assert_eq!(state["ax_focus"]["title"], json!("text box"));
+    assert_eq!(state["ax_focus"]["after_cmd"], json!("c_000000000001"));
+    assert_eq!(state["frontmost_app"], Value::Null, "no other app is named");
+    // Dry-run never reports focus.
+    let (mut d, mut dbrain, dh) = session(Mode::DryRun, true);
+    *dh.key_focus.borrow_mut() = Some(("field".into(), "text box".into()));
+    assert!(d.capture_once().unwrap());
+    dbrain.expect("media");
+    dbrain.expect("media.frame.meta");
+    while let Some(Incoming::Text(t)) = dbrain.0.recv(Duration::from_millis(20)).unwrap() {
+        assert!(!t.contains("client.state"), "dry-run never reports focus: {t}");
+    }
 }
 
 #[test]

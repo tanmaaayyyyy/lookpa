@@ -198,6 +198,44 @@ pub fn modifier_guard(is_down: &dyn Fn(u16) -> bool, agent_holds: &[u16]) -> Res
     Ok(())
 }
 
+/// Longest wait for the talk key's release before a command is refused.
+pub const TALK_RELEASE_WAIT_MS: u64 = 4000;
+const TALK_RELEASE_POLL_MS: u64 = 25;
+
+/// [`modifier_guard`] that waits (up to `timeout_ms`) while the only held
+/// modifier is the talk key: a push-to-talk user is still holding it while the
+/// agent acts. Any other held modifier is the user's own input and is refused
+/// at once. `sleep` takes milliseconds.
+pub fn wait_for_talk_release(
+    is_down: &dyn Fn(u16) -> bool,
+    agent_holds: &[u16],
+    talk_vk: u32,
+    timeout_ms: u64,
+    sleep: &mut dyn FnMut(u64),
+) -> Result<(), String> {
+    // AltGr layouts report Right Alt as Right Alt plus a fake Left Ctrl.
+    let is_talk = |vk: u16| u32::from(vk) == talk_vk || (talk_vk == 0xA5 && vk == 0xA2);
+    let mut waited = 0;
+    loop {
+        let held: Vec<u16> = MODIFIER_VKS
+            .iter()
+            .copied()
+            .filter(|vk| !agent_holds.contains(vk) && is_down(*vk))
+            .collect();
+        if held.is_empty() {
+            return Ok(());
+        }
+        if !held.iter().all(|vk| is_talk(*vk)) {
+            return modifier_guard(is_down, agent_holds);
+        }
+        if waited >= timeout_ms {
+            return Err("bad_command: the talk key is still held; release it so Freefall can act".into());
+        }
+        sleep(TALK_RELEASE_POLL_MS);
+        waited += TALK_RELEASE_POLL_MS;
+    }
+}
+
 /// The virtual keys of the keys the agent holds.
 pub fn held_vks(held: &Held) -> Vec<u16> {
     held.keys()
@@ -598,6 +636,29 @@ mod tests {
             }]
         );
         assert!(records_with(&[PlannedEvent::KeyDown { key: ":".into() }], screen, &us).is_err());
+    }
+
+    #[test]
+    fn a_held_talk_key_is_waited_for_and_other_modifiers_are_not() {
+        use std::cell::Cell;
+        let polls = Cell::new(0u64);
+        // Right Alt (with AltGr's fake Left Ctrl) released after 3 polls.
+        let down = |vk: u16| polls.get() < 3 && (vk == 0xA5 || vk == 0xA2);
+        let mut sleep = |_ms: u64| polls.set(polls.get() + 1);
+        assert!(wait_for_talk_release(&down, &[], 0xA5, 1000, &mut sleep).is_ok());
+        assert_eq!(polls.get(), 3);
+        // Held for good: a clear refusal after the bounded wait.
+        let mut slept = 0;
+        let err = wait_for_talk_release(&|vk| vk == 0xA5, &[], 0xA5, 100, &mut |ms| slept += ms).unwrap_err();
+        assert!(err.contains("talk key is still held"), "{err}");
+        assert_eq!(slept, 100);
+        // Another modifier is the user's own input: refused at once, no wait.
+        let mut slept = 0;
+        let err = wait_for_talk_release(&|vk| vk == 0xA0, &[], 0xA5, 1000, &mut |ms| slept += ms).unwrap_err();
+        assert!(err.contains("release Shift"), "{err}");
+        assert_eq!(slept, 0);
+        // Talk key plus Shift is not just the talk key.
+        assert!(wait_for_talk_release(&|vk| vk == 0xA5 || vk == 0xA0, &[], 0xA5, 1000, &mut |_| {}).is_err());
     }
 
     #[test]

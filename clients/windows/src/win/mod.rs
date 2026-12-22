@@ -3,21 +3,48 @@
 
 pub mod ax;
 pub mod capture;
+pub mod ink;
 pub mod input;
 pub mod jpeg;
+pub mod mic;
 pub mod monitor;
+pub mod overlay;
 pub mod probe;
+pub mod speaker;
+pub mod stopbtn;
+
+use std::sync::OnceLock;
 
 use freefall_client_core::backend::Backends;
 use freefall_client_core::privacy::TargetBinding;
-use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoIncrementMTAUsage, CoInitializeEx};
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 
 use crate::winlist;
 
-/// Once per process, on the thread that runs the session: per-monitor DPI
-/// awareness (every coordinate is a physical pixel) and a COM apartment.
+/// Keeps the process's multithreaded apartment alive for the life of the
+/// process, even when no thread is in it. Without this, the MTA is torn down
+/// when the last session thread exits, Windows unloads the WinRT components,
+/// and the activation factories windows-rs caches process-wide (e.g. for
+/// `GraphicsCaptureSession::IsSupported`) dangle: the next session on a new
+/// thread crashes with an access violation. The cookie is never released.
+fn pin_mta() -> Result<(), String> {
+    static PINNED: OnceLock<Result<(), String>> = OnceLock::new();
+    PINNED
+        .get_or_init(|| {
+            // SAFETY: no preconditions; the usage cookie is deliberately leaked.
+            unsafe { CoIncrementMTAUsage() }
+                .map(|_cookie| ())
+                .map_err(|e| format!("COM: keep the MTA alive: {e}"))
+        })
+        .clone()
+}
+
+/// On every thread that runs a session, before any window or COM object:
+/// per-monitor DPI awareness (every coordinate is a physical pixel), the MTA
+/// pinned for the process, and this thread joined to it.
 pub fn init() -> Result<(), String> {
+    pin_mta()?;
     // SAFETY: process-wide settings, called before any window or COM object.
     unsafe {
         // Fails when already set (by a manifest): fine either way.

@@ -65,9 +65,12 @@ MODELS = {
     "parakeet:v3": LocalModel(
         "parakeet-tdt-0.6b-v3-int8",
         "istupakov/parakeet-tdt-0.6b-v3-onnx",
-        "36f28a2de19134f6ff12d6fe9da639041b92ae7f",
+        # The repo's history was rewritten (December 2026): the first pin
+        # 36f28a2 is gone. This revision serves the same encoder, decoder and
+        # vocab bytes; its config.json omits the decoder sizes onnx-asr derives.
+        "96a516af41686ac16739edcdf3f3292d8cab5789",
         {
-            "config.json": ("config.json", 131, "7bca5613d27a6afbd685bc7fed04a216e75370c5e62db1d14dbd97bbdc8b29cd"),
+            "config.json": ("config.json", 97, "666903c76b9798caf2c210afd4f6cd60b08a8dbf9800ec8d7a3bc0d2148ac466"),
             "vocab.txt": ("vocab.txt", 93939, "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"),
             "decoder_joint-model.int8.onnx": (
                 "decoder_joint-model.int8.onnx",

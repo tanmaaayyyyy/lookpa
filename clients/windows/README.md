@@ -122,3 +122,21 @@ not sign, upload or publish. The `windows-msi` CI job runs it when the
 ```
 pwsh clients/windows/packaging/build-msi.ps1 -PythonUrl <install_only archive URL> -PythonSha256 <hex>
 ```
+
+## Hands-free and Live (open microphone)
+
+Both are off unless you choose them, show a first-run screen, and keep a badge on screen that says whether the
+microphone is on. Ctrl+Shift+F9 turns the microphone off and on. Esc twice ends the run. Risky steps are asked on the
+badge and answered with a real key press (the talk key for yes, Esc for no); saying "yes" approves nothing.
+
+| | `--hands-free` | `--live --live-consent` |
+|---|---|---|
+| Speech | becomes text on this PC (the client refuses a brain with cloud speech-to-text) | streamed to Google or OpenAI |
+| Screen | to your planner, when you ask for something | about one frame a second to the same company |
+| Cost | your planner only | billed by use to your API key |
+| Ends | microphone off after 10 min without speech | after 2 min without activity, 15 min at most |
+
+Start the brain with `--stt parakeet:v3` for hands-free. Live needs any other `--stt` and the key in the brain's
+environment (`GEMINI_API_KEY`, or `OPENAI_API_KEY` with `--live-provider openai-realtime:gpt-realtime-2.1`).
+Options: `--live-idle S`, `--live-max S` (up to 3600), `--live-silent` (no spoken reply). While the reply plays, the
+microphone sends silence, so it does not hear itself; talk clearly over it to interrupt.

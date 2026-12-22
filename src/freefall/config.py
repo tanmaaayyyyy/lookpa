@@ -92,6 +92,7 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         "provider",
         "stt",
         "stt_early",
+        "stt_partials",
         # Live mode streams screen frames and the microphone to live_provider,
         # and sends screen crops to the grounder.
         "live_provider",
@@ -237,6 +238,10 @@ class Config:
     # (audio/early.py). "auto": only when speech-to-text stays on this
     # computer; "on": any vendor (a cloud service may be called twice); "off".
     stt_early: str = "auto"
+    # Start the task from a partial transcript while push to talk is still held
+    # (audio/partials.py), in Background mode only. "auto": only when
+    # speech-to-text stays on this computer; "on": any vendor; "off".
+    stt_partials: str = "auto"
 
     # live mode (README: Live mode)
     live_provider: str = "gemini-live:gemini-4-live"
@@ -497,6 +502,13 @@ def load_config(path: str | Path | None = None, overrides: dict[str, Any] | None
             f"stt_early must be auto, on or off, not {cfg.stt_early!r} (check FREEFALL_STT_EARLY or the config file)"
         )
     cfg.stt_early = early
+    partials = str(cfg.stt_partials or "auto").strip().lower()
+    if partials not in ("auto", "on", "off"):
+        raise ConfigError(
+            f"stt_partials must be auto, on or off, not {cfg.stt_partials!r} "
+            "(check FREEFALL_STT_PARTIALS or the config file)"
+        )
+    cfg.stt_partials = partials
     return cfg
 
 

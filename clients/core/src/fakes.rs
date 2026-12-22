@@ -108,6 +108,8 @@ pub struct FakeInput {
     /// Every release, with what it let go of.
     pub released: Rc<RefCell<Vec<Vec<String>>>>,
     pub fail_after: Rc<RefCell<Option<usize>>>,
+    /// Where the fake says keys land (role, title); None = unknown.
+    pub key_focus: Rc<RefCell<Option<(String, String)>>>,
 }
 
 impl Input for FakeInput {
@@ -138,6 +140,9 @@ impl Input for FakeInput {
         } else {
             "hid-events"
         })
+    }
+    fn key_focus(&mut self, _target: TargetBinding) -> Option<(String, String)> {
+        self.key_focus.borrow().clone()
     }
     fn held(&self) -> Vec<String> {
         self.held.borrow().names()
@@ -184,6 +189,7 @@ pub struct FakeHandles {
     pub held: Rc<RefCell<Held>>,
     pub released: Rc<RefCell<Vec<Vec<String>>>>,
     pub fail_after: Rc<RefCell<Option<usize>>>,
+    pub key_focus: Rc<RefCell<Option<(String, String)>>>,
     pub alive: Rc<RefCell<HashMap<u32, u64>>>,
 }
 
@@ -212,6 +218,7 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
         held: input.held.clone(),
         released: input.released.clone(),
         fail_after: input.fail_after.clone(),
+        key_focus: input.key_focus.clone(),
         alive: probe.alive.clone(),
     };
     (
@@ -223,4 +230,99 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
         },
         handles,
     )
+}
+
+/// A scripted microphone: each `take` hands out the next batch of samples
+/// while it is open. Records how often it was opened and closed.
+#[derive(Default)]
+pub struct FakeMicrophone {
+    pub batches: std::collections::VecDeque<Vec<i16>>,
+    /// Error the next `start` returns (then cleared).
+    pub fail_start: Option<String>,
+    pub open: Rc<RefCell<bool>>,
+    pub starts: Rc<RefCell<u32>>,
+    pub stops: Rc<RefCell<u32>>,
+}
+
+impl crate::voice::Microphone for FakeMicrophone {
+    fn start(&mut self) -> Result<(), String> {
+        if let Some(e) = self.fail_start.take() {
+            return Err(e);
+        }
+        *self.open.borrow_mut() = true;
+        *self.starts.borrow_mut() += 1;
+        Ok(())
+    }
+    fn take(&mut self) -> Vec<i16> {
+        if *self.open.borrow() {
+            self.batches.pop_front().unwrap_or_default()
+        } else {
+            Vec::new()
+        }
+    }
+    fn stop(&mut self) -> Vec<i16> {
+        let rest = self.take();
+        *self.open.borrow_mut() = false;
+        *self.stops.borrow_mut() += 1;
+        rest
+    }
+}
+
+/// An overlay that only records what it was asked (tests on any OS).
+#[derive(Default, Clone)]
+pub struct FakeOverlay {
+    pub ops: Rc<RefCell<Vec<crate::draw::Op>>>,
+    pub busy: Rc<RefCell<bool>>,
+}
+
+impl crate::draw::Overlay for FakeOverlay {
+    fn apply(&mut self, op: crate::draw::Op) -> Result<(), String> {
+        self.ops.borrow_mut().push(op);
+        Ok(())
+    }
+    fn set_busy(&mut self, busy: bool) {
+        *self.busy.borrow_mut() = busy;
+    }
+}
+
+/// A speaker that only remembers: what was queued, how often it was cut.
+/// `level` is what a test says is audible now.
+#[derive(Default, Clone)]
+pub struct FakeSpeaker {
+    pub played: Rc<RefCell<Vec<i16>>>,
+    pub flushes: Rc<RefCell<u32>>,
+    pub level: Rc<RefCell<Option<f32>>>,
+}
+
+impl crate::live::Speaker for FakeSpeaker {
+    fn play(&mut self, samples: &[i16]) {
+        self.played.borrow_mut().extend_from_slice(samples);
+    }
+    fn flush(&mut self) {
+        *self.flushes.borrow_mut() += 1;
+        *self.level.borrow_mut() = None;
+    }
+    fn level(&mut self) -> Option<f32> {
+        *self.level.borrow()
+    }
+}
+
+/// Answers questions from a script: the next `answer` once it is set.
+#[derive(Default, Clone)]
+pub struct FakeAsker {
+    pub asked: Rc<RefCell<Vec<String>>>,
+    pub answer: Rc<RefCell<Option<bool>>>,
+    pub closed: Rc<RefCell<Vec<bool>>>,
+}
+
+impl crate::safety::Asker for FakeAsker {
+    fn open(&mut self, summary: &str, _wait: std::time::Duration) {
+        self.asked.borrow_mut().push(summary.to_string());
+    }
+    fn answer(&mut self) -> Option<bool> {
+        self.answer.borrow_mut().take()
+    }
+    fn close(&mut self, approved: bool) {
+        self.closed.borrow_mut().push(approved);
+    }
 }

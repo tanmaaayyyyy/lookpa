@@ -61,6 +61,12 @@ pub trait Input {
         mode: Mode,
         target: Option<TargetBinding>,
     ) -> Result<&'static str, String>;
+    /// Where keys posted to `target` land now, as (role, title), when the
+    /// backend can tell (a background app reports no keyboard focus, so a
+    /// client names the one text box its keys go to). None: unknown.
+    fn key_focus(&mut self, _target: TargetBinding) -> Option<(String, String)> {
+        None
+    }
     /// Keys and buttons the agent holds down now (`plan::Held::names`). A
     /// backend that posts system input tracks them, leaves them out of its
     /// "user holds a modifier" check, and lets go of them in `release_all`.

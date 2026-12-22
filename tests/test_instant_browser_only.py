@@ -157,3 +157,33 @@ def test_the_target_app_decides_over_the_frontmost_report(monkeypatch, target, f
     asyncio.run(run())
     assert seen == [target]
     assert bool(models) is not instant_reload
+
+
+@pytest.mark.parametrize("platform, to_model", [("windows", True), ("linux", True), ("macos", False)])
+def test_open_goes_to_the_model_where_the_client_has_no_launcher(monkeypatch, platform, to_model):
+    """The Windows and Linux clients refuse an `open` line, so "open Google
+    Chrome" must be planned on screen instead of failing at once."""
+    as_brain_host(monkeypatch, platform)
+    models = []
+
+    def reached(*args, **kwargs):
+        models.append(args[:1])
+        raise ValueError("test: the phrase reached the model")
+
+    monkeypatch.setattr("freefall.server.session.get_provider", reached)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+
+    async def run():
+        async with client("background") as (ws, s):
+            s.platform = platform
+            await send(ws, "input.text.append", text="open Google Chrome")
+            if to_model:
+                await until(ws, "error")
+            else:
+                c = (await until(ws, "computer.commands"))["cmds"][0]
+                assert c["line"] == 'open "Google Chrome"'
+                await ack(ws, c)
+                await until(ws, "task.updated", state="done")
+
+    asyncio.run(run())
+    assert bool(models) is to_model

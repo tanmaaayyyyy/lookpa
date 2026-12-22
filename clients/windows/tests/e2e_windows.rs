@@ -325,6 +325,32 @@ fn full_screen_capture_sends_the_primary_display() {
 }
 
 #[test]
+fn sessions_on_fresh_threads_capture_after_earlier_threads_exit() {
+    if !enabled() {
+        return;
+    }
+    // A long-running app starts each session on a new thread. Once the first
+    // session thread exits, the next one must still reach Windows.Graphics.Capture
+    // (the MTA is pinned by win::init, so cached WinRT factories stay valid).
+    for round in 1..=3 {
+        std::thread::spawn(move || {
+            eprintln!("fresh-thread e2e: round {round}");
+            win::init().unwrap();
+            let mut b = win::backends(None, false).unwrap();
+            let bounds = b.capture.display_bounds(1).unwrap();
+            let plan = privacy::plan_capture(&CaptureScope::FullScreen { display: 1 }, bounds, &[]).unwrap();
+            let f = b.capture.grab(1, &plan).unwrap();
+            assert_eq!(&f.jpeg[..2], &[0xFF, 0xD8], "round {round}");
+        })
+        .join()
+        .unwrap_or_else(|_| panic!("session thread {round} panicked"));
+        // Give Windows' own capture worker threads time to leave the MTA, as
+        // between two real sessions: without the pin, it is now torn down.
+        std::thread::sleep(Duration::from_secs(3));
+    }
+}
+
+#[test]
 fn the_hooks_see_the_users_escape_twice_and_ignore_the_agents() {
     if !enabled() {
         return;
@@ -367,8 +393,8 @@ fn the_hooks_see_the_users_escape_twice_and_ignore_the_agents() {
     assert!(decisions.contains(&Decision::KillAll), "{decisions:?}");
 }
 
-/// Drive mode is not reachable from the binary yet (runner.rs refuses it);
-/// this drives the real input backend directly on the runner's desktop.
+/// Drives the real input backend directly on the runner's desktop (the
+/// binary reaches the same code with `--mode drive --drive-consent`).
 #[test]
 fn drive_holds_are_tracked_released_and_kept_on_the_target() {
     if !enabled() {
@@ -423,4 +449,131 @@ fn drive_holds_are_tracked_released_and_kept_on_the_target() {
             .contains("off_target_window")
     );
     assert!(b.input.held().is_empty(), "nothing went down");
+}
+
+/// The Win key sent by Drive mode opens Start, and typed text reaches it.
+/// Sends real keys (Win, text, Esc): run it from a console that is not the
+/// Claude app, hands off the keyboard.
+#[test]
+fn drive_win_key_opens_start_and_text_reaches_it() {
+    if !enabled() {
+        return;
+    }
+    use freefall_client_core::plan::PlannedEvent;
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    win::init().unwrap();
+    let mut b = win::backends(None, false).unwrap();
+    let front = || {
+        // SAFETY: plain queries.
+        let (h, pid) = unsafe {
+            let h = GetForegroundWindow();
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            (h, pid)
+        };
+        (
+            win::probe::class_name(h),
+            win::probe::image_path(pid).unwrap_or_default(),
+        )
+    };
+    let before = front();
+    let tap = |key: &str| {
+        [
+            PlannedEvent::KeyDown { key: key.into() },
+            PlannedEvent::KeyUp { key: key.into() },
+        ]
+    };
+    b.input.post(&tap("win"), Mode::Drive, None).unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    let start = front();
+    println!("before {before:?} / after win {start:?}");
+    let typed = [PlannedEvent::Unicode { text: "calc".into() }];
+    b.input.post(&typed, Mode::Drive, None).unwrap();
+    std::thread::sleep(Duration::from_millis(800));
+    let after_text = front();
+    println!("after text {after_text:?}");
+    b.input.post(&tap("escape"), Mode::Drive, None).unwrap();
+    assert_ne!(before, start, "the Win key changed nothing");
+}
+
+/// The talk key (Right Ctrl) is also Drive's "yes", so a synthesized press is
+/// never a talk press: SendInput here stands in for the On-Screen Keyboard or
+/// any other program. Untagged, it is ordinary user input (a takeover); the
+/// agent's own tagged press is ignored. A physical press is checked by hand
+/// (the folding of repeats is covered by the hook's unit tests).
+#[test]
+fn a_synthesized_talk_key_is_no_talk_press() {
+    if !enabled() {
+        return;
+    }
+    use freefall_client_core::voice::TalkEdge;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
+        SendInput, VK_RCONTROL,
+    };
+    let monitor = win::monitor::Monitor::start_with_talk(Some(VK_RCONTROL.0 as u32)).unwrap();
+    let send = |up: bool, extra: usize| {
+        let flags = if up {
+            KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP
+        } else {
+            KEYEVENTF_EXTENDEDKEY | KEYBD_EVENT_FLAGS(0)
+        };
+        let input = [INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VK_RCONTROL,
+                    wScan: 0,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: extra,
+                },
+            },
+        }];
+        // SAFETY: one initialized keyboard record.
+        unsafe { SendInput(&input, size_of::<INPUT>() as i32) };
+        std::thread::sleep(Duration::from_millis(30));
+    };
+    // Another program's (untagged) Right Ctrl: no yes, but user input.
+    send(false, 0);
+    send(true, 0);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(
+        monitor.drain_talk(),
+        Vec::<TalkEdge>::new(),
+        "a synthesized press is no yes"
+    );
+    assert_eq!(monitor.drain().len(), 2, "it counts as user input instead");
+    // The agent's own (tagged) Right Ctrl: an ordinary, ignored event.
+    send(false, freefall_windows::keys::EXTRA_INFO);
+    send(true, freefall_windows::keys::EXTRA_INFO);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(monitor.drain_talk().is_empty());
+    assert_eq!(monitor.drain().len(), 2);
+}
+
+/// The real default microphone through WASAPI: opens, records about the
+/// time it was open at 24 kHz, closes. Needs a microphone, so it runs only
+/// with FREEFALL_WINDOWS_MIC=1 (CI runners have none).
+#[test]
+fn the_microphone_records_24_khz_while_open() {
+    if std::env::var("FREEFALL_WINDOWS_MIC").as_deref() != Ok("1") {
+        eprintln!("skipped: set FREEFALL_WINDOWS_MIC=1 on a Windows PC with a microphone");
+        return;
+    }
+    use freefall_client_core::voice::Microphone;
+    let mut mic = win::mic::WinMic::default();
+    mic.start().unwrap();
+    let opened = Instant::now();
+    let mut samples = Vec::new();
+    while opened.elapsed() < Duration::from_secs(1) {
+        samples.extend(mic.take());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    samples.extend(mic.stop());
+    let seconds = samples.len() as f64 / 24_000.0;
+    assert!((0.7..1.4).contains(&seconds), "{seconds} s recorded in about 1 s");
+    assert!(mic.take().is_empty() && mic.stop().is_empty(), "closed: nothing more");
+    let peak = samples.iter().map(|s| s.saturating_abs()).max().unwrap_or(0);
+    eprintln!("recorded {seconds:.2} s, peak {peak}");
 }

@@ -323,6 +323,26 @@ RECOVERY_HINTS = {
     "does. Click it by its position, or type into it with type #N; if it really needs focus, say so with say "
     "and ask the user to switch to Drive mode.",
 }
+RECOVERY_HINTS["background_shortcut"] = (
+    "keyboard shortcuts with Ctrl, Alt, Shift or Win do not reach apps in Background mode on Windows. Do the "
+    'job without one: type #N "text" types into a text field at its caret (Notepad\'s text area included), '
+    "and plain keys such as Return, Tab, Backspace and the arrows still work. Do not select or delete "
+    "existing text unless the user asked for it."
+)
+RECOVERY_HINTS["focus_unknown"] = (
+    "the app does not report which field has keyboard focus, so typed text and keys with no named element "
+    'are refused. Type with type #N "text", naming the text field from this turn\'s element list; it types '
+    "at the caret. Do not press Home, End or Delete first."
+)
+RECOVERY_HINTS["off_target_window"] = (
+    "that point is outside the shared app's window, so nothing was sent. Use the elements listed this turn: "
+    'type #N "text" types into a text field without a click.'
+)
+STALE_TARGET_HINT = (  # not in RECOVERY_HINTS: that table is for refusals recoverable only in Background
+    "the screen changed (a repaint or a window moved) before that line ran, so nothing was sent. Look at the "
+    "new screenshot and element list, and check whether the change you wanted already happened before "
+    "repeating it."
+)
 MAX_RECOVERIES = 2  # refusals in a row before the task stops
 FOCUS_REPORT_LAG_S = 1.2  # a client.state this long after a focus move reflects it
 
@@ -332,6 +352,15 @@ def _cmd_serial(cmd_id) -> int:
     if isinstance(cmd_id, str) and cmd_id.startswith("c_") and cmd_id[2:].isdigit() and len(cmd_id) <= 24:
         return int(cmd_id[2:])
     return 0
+
+
+def focus_unknown(reason):
+    """A gate denial for keys whose landing spot is unknown, as a recoverable
+    code: nothing was sent, and type #N names the field. Background mode on
+    Windows reports no keyboard focus, so plain type and Delete land here."""
+    if isinstance(reason, str) and reason.startswith("the focused element is unknown"):
+        return "focus_unknown"
+    return None
 
 
 def recoverable(error, mode):
@@ -471,9 +500,19 @@ class SessionBrain(Brain):
             self._refused_turn = True
             self.interrupt("command rejected")
             if error == "stale_target":
+                # Nothing was posted: the screen or the element moved (a repaint).
+                # Plan again from a fresh frame, a bounded number of times, in
+                # any mode (Drive too: no input went out).
                 if not await s.ring.wait_for(lambda f: f.seq > frame.seq, 5):
                     self.killswitch.trigger("no fresh frame")
-            elif (hint := recoverable(error, s.mode)) and self._recoveries < MAX_RECOVERIES:
+                elif self._recoveries < MAX_RECOVERIES:
+                    self._recoveries += 1
+                    self.feedback.append(f"{cmd.raw} did not run (stale_target): {STALE_TARGET_HINT}")
+                else:
+                    self.killswitch.trigger("the screen kept changing under the clicks")
+            elif (
+                hint := recoverable(error or focus_unknown(timing.extra.get("deny_reason")), s.mode)
+            ) and self._recoveries < MAX_RECOVERIES:
                 # The client refused the line and posted nothing: tell the
                 # planner why and let it try another way on the next turn.
                 self._recoveries += 1

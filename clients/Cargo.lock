@@ -518,6 +518,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "freefall-tray"
+version = "0.2.0"
+dependencies = [
+ "freefall-client-core",
+ "serde",
+ "serde_json",
+ "windows",
+]
+
+[[package]]
 name = "freefall-windows"
 version = "0.2.0"
 dependencies = [

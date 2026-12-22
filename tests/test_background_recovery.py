@@ -372,3 +372,28 @@ def test_copy_grammar():
     assert g.args == dict(x=640, y=400, w=320, h=200) and g.raw == "copy 640 400 320 200"
     # Only the app client lists it; the terminal runner cannot copy.
     assert "copy X Y W H" not in system_prompt(platform="macos")
+
+
+def test_a_windows_background_shortcut_refusal_is_recoverable():
+    hint = recoverable("background_shortcut: shortcuts with modifiers need drive mode on Windows", "background")
+    assert hint == RECOVERY_HINTS["background_shortcut"] and 'type #N "text"' in hint
+    assert recoverable("background_shortcut: x", "drive") is None  # never in Drive: fail closed
+
+
+def test_the_windows_background_hint_rules_out_shortcuts():
+    from freefall.brain.prompt import WINDOWS_BACKGROUND_HINT
+
+    assert "Ctrl" in WINDOWS_BACKGROUND_HINT and 'type #N "text"' in WINDOWS_BACKGROUND_HINT
+
+
+def test_an_unknown_focus_denial_in_background_is_recoverable():
+    from freefall.server.dispatch import focus_unknown
+
+    code = focus_unknown("the focused element is unknown (not confirmed)")
+    assert recoverable(code, "background") == RECOVERY_HINTS["focus_unknown"]
+    assert recoverable(code, "drive") is None and focus_unknown("target is button") is None
+
+
+def test_a_click_outside_the_shared_window_is_recoverable():
+    assert recoverable("off_target_window", "background") == RECOVERY_HINTS["off_target_window"]
+    assert recoverable("off_target_window", "drive") is None

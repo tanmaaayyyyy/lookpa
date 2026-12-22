@@ -212,6 +212,9 @@ impl Accessibility for WinAx {
         e.patterns = Self::patterns(&live);
         // The current text, to append to (never read for a password field:
         // plan_act refuses those before anything is read or written).
+        // After a select-all in the target's text box the typed text replaces the whole value.
+        let replace = matches!(action, AxAction::Insert(_))
+            && super::input::SELECTED_ALL.swap(false, std::sync::atomic::Ordering::SeqCst);
         let current = if matches!(action, AxAction::Insert(_)) && !e.is_password {
             // SAFETY: ValuePattern on a live, non-password element of the target.
             unsafe {
@@ -223,7 +226,8 @@ impl Accessibility for WinAx {
                 {
                     return Err("bad_command: the field is read-only".into());
                 }
-                p.and_then(|p| p.CurrentValue().ok()).map(|v| v.to_string())
+                p.and_then(|p| p.CurrentValue().ok())
+                    .map(|v| if replace { String::new() } else { v.to_string() })
             }
         } else {
             None

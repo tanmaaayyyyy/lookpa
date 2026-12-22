@@ -9,7 +9,9 @@ What Freefall does and does not do here:
 - It finds `codex` in the usual install folders, then absolute PATH folders
   (never empty, relative or current-folder entries), or takes an absolute
   `codex_bin` / FREEFALL_CODEX_BIN. The file and its folder must be owned by
-  root or the user and not writable by others. It never installs or downloads
+  root or the user and not writable by others. On Windows the same rule is
+  checked on owners and ACLs (see windows_trust), and an npm install's native
+  `codex.exe` is started directly, never `codex.cmd`. It never installs or downloads
   it, and every Codex command runs with that one path, a trimmed environment
   (no API keys) and the home or an empty folder as working folder.
 - It never reads, copies or forwards the user's Codex credentials. It only
@@ -41,12 +43,14 @@ import json
 import os
 import re
 import subprocess
+import sys
 from collections import deque
 from glob import glob
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Sequence
 
 from .. import __version__
+from . import windows_trust
 from .base import Delta, Frame, Message, ProviderError, StreamTiming, ToolSpec
 
 TOOL_NAME = "freefall_commands"
@@ -131,11 +135,14 @@ INSTALL_HINT = (
 # to is as trusted as a root-owned one. Homebrew's /opt/homebrew/bin is admin-writable.
 _TRUSTED_GIDS = {0, 80}  # wheel, admin
 _SYSTEM_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+_IS_WINDOWS = sys.platform == "win32"
 
 
 def _candidate_dirs(home: Path) -> list[str]:
     """Where `codex` usually lives. Searched before PATH, so an earlier PATH
     folder cannot shadow a normal install."""
+    if _IS_WINDOWS:
+        return windows_trust.default_dirs(dict(os.environ), home)
     dirs = [
         str(home / ".local/bin"),
         "/opt/homebrew/bin",
@@ -150,7 +157,10 @@ def _candidate_dirs(home: Path) -> list[str]:
 
 
 def ownership_issue() -> str | None:
-    """Windows needs a native ownership check before we can trust a CLI."""
+    """None when this platform can tell who may replace a file: POSIX owners
+    and modes, or Windows owners and ACLs."""
+    if _IS_WINDOWS and windows_trust.available():
+        return None
     if not hasattr(os, "getuid"):
         return (
             "Freefall could not find a trusted Codex CLI because file ownership checks "
@@ -163,6 +173,8 @@ def _safe_owner(path: Path) -> bool:
     """Owned by root or this user, not writable by others (or by a group that is not wheel/admin)."""
     if ownership_issue():
         return False
+    if _IS_WINDOWS:
+        return windows_trust.path_issue(path) is None
     try:
         st = path.stat()
     except OSError:
@@ -172,10 +184,12 @@ def _safe_owner(path: Path) -> bool:
     return not (st.st_mode & 0o020) or st.st_gid in _TRUSTED_GIDS
 
 
-def trusted_executable(path: str | Path) -> str | None:
+def trusted_executable(path: str | Path, also: Sequence[Path] = ()) -> str | None:
     """`path` itself (absolute, unresolved) when it is an executable file that
     nobody but root, admins or this user can replace: the file, its folder,
-    and the file and folder a symlink points to. Else None."""
+    the file and folder a symlink points to, and every folder in `also`.
+    Else None. On Windows only a `.exe` counts as executable (a `.cmd` or
+    `.ps1` goes through a shell's argument parsing)."""
     p = Path(path)
     if not p.is_absolute():
         return None
@@ -185,9 +199,24 @@ def trusted_executable(path: str | Path) -> str | None:
         return None
     if not real.is_file() or not os.access(real, os.X_OK):
         return None
-    if all(_safe_owner(x) for x in {p.parent, real, real.parent}):
+    if _IS_WINDOWS and (p.suffix.lower() != ".exe" or real.suffix.lower() != ".exe"):
+        return None
+    if all(_safe_owner(x) for x in {p.parent, real, real.parent, *also}):
         return str(p)
     return None
+
+
+def cli_in(folder: str, name: str) -> str | None:
+    """A trusted `name` CLI in `folder`: `name` on POSIX; on Windows
+    `name.exe`, or the native exe behind a known npm `name.cmd` (checked up
+    to the prefix; the shim itself never runs)."""
+    if not _IS_WINDOWS:
+        return trusted_executable(os.path.join(folder, name))
+    found = trusted_executable(os.path.join(folder, f"{name}.exe"))
+    if found:
+        return found
+    npm = windows_trust.npm_native(folder, name)
+    return trusted_executable(npm[0], also=npm[1]) if npm else None
 
 
 def _path_dirs(env: dict[str, str]) -> list[str]:
@@ -219,13 +248,20 @@ def find_codex(config: Any = None, env: dict[str, str] | None = None, home: Path
     explicit = (getattr(config, "codex_bin", "") or env.get("FREEFALL_CODEX_BIN") or "").strip()
     if explicit:
         p = os.path.expanduser(explicit)
-        return trusted_executable(p) if os.path.isabs(p) else None
+        if not os.path.isabs(p):
+            return None
+        if _IS_WINDOWS and p.lower().endswith(".cmd"):  # the npm shim: use its native exe
+            if os.path.basename(p).lower() != "codex.cmd" or not _safe_owner(Path(p)):
+                return None
+            npm = windows_trust.npm_native_codex(os.path.dirname(p))
+            return trusted_executable(npm[0], also=npm[1]) if npm else None
+        return trusted_executable(p)
     seen: set[str] = set()
     for folder in [*_candidate_dirs(home or Path.home()), *_path_dirs(env)]:
         if folder in seen or not _safe_owner(Path(folder)):
             continue
         seen.add(folder)
-        found = trusted_executable(os.path.join(folder, "codex"))
+        found = cli_in(folder, "codex")
         if found:
             return found
     return None
@@ -254,6 +290,39 @@ _ENV_KEEP = {
     "all_proxy",
     "__CF_USER_TEXT_ENCODING",
 }
+# What a Windows program needs to find the profile, temp folder and system
+# (Codex keeps its sign-in under USERPROFILE\.codex). Matched case-blind, as
+# Windows itself does. Still never an API key.
+_ENV_KEEP_WINDOWS = {
+    "USERPROFILE",
+    "USERNAME",
+    "USERDOMAIN",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "PROGRAMDATA",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "PROGRAMW6432",
+    "COMMONPROGRAMFILES",
+    "SYSTEMROOT",
+    "SYSTEMDRIVE",
+    "WINDIR",
+    "COMSPEC",
+    "PATHEXT",
+    "TEMP",
+    "TMP",
+    "OS",
+    "NUMBER_OF_PROCESSORS",
+    "PROCESSOR_ARCHITECTURE",
+    "COMPUTERNAME",
+}
+
+
+def _windows_system_path(env: dict[str, str]) -> list[str]:
+    root = env.get("SYSTEMROOT") or env.get("SystemRoot") or env.get("WINDIR") or r"C:\Windows"
+    return [os.path.join(root, "System32"), root, os.path.join(root, "System32", "Wbem")]
 
 
 def child_env(codex: str, env: dict[str, str] | None = None, home: Path | None = None) -> dict[str, str]:
@@ -261,13 +330,22 @@ def child_env(codex: str, env: dict[str, str] | None = None, home: Path | None =
     `codex` was found, where it really lives (an npm install runs
     `#!/usr/bin/env node`), the usual install folders and the system ones."""
     env = os.environ if env is None else env
-    out = {k: v for k, v in env.items() if k in _ENV_KEEP or k.startswith("LC_")}
-    folders = [
-        os.path.dirname(codex),
-        os.path.dirname(os.path.realpath(codex)),
-        *_candidate_dirs(home or Path.home()),
-        *_SYSTEM_PATH,
-    ]
+    if _IS_WINDOWS:
+        keep = {k.upper() for k in _ENV_KEEP} | _ENV_KEEP_WINDOWS
+        out = {k: v for k, v in env.items() if k.upper() in keep or k.upper().startswith("LC_")}
+        folders = [
+            os.path.dirname(codex),
+            os.path.dirname(os.path.realpath(codex)),
+            *_windows_system_path({k.upper(): v for k, v in env.items()}),
+        ]
+    else:
+        out = {k: v for k, v in env.items() if k in _ENV_KEEP or k.startswith("LC_")}
+        folders = [
+            os.path.dirname(codex),
+            os.path.dirname(os.path.realpath(codex)),
+            *_candidate_dirs(home or Path.home()),
+            *_SYSTEM_PATH,
+        ]
     path: list[str] = []
     for f in folders:
         if f not in path and os.path.isdir(f) and _safe_owner(Path(f)):

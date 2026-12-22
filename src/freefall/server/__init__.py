@@ -70,6 +70,12 @@ class Hub:
                     await s.emit("error", code="dry_run_only", message=str(exc))
                 except MissingKey as exc:
                     await s.emit("error", code="missing_key", message=str(exc))
+                except ValueError as exc:
+                    if not str(exc).startswith("busy"):
+                        await s.emit("error", code="bad_event", message="Invalid event or busy session")
+                    else:
+                        # Same code as before (clients and tests key on it); clearer words.
+                        await s.emit("error", code="bad_event", message="Still working on the last request. Stop it first.")
                 except (
                     ValueError,
                     TypeError,

@@ -144,6 +144,44 @@ pub fn first_window(candidates: &[isize], fallback: isize) -> isize {
     candidates.iter().copied().find(|h| *h != 0).unwrap_or(fallback)
 }
 
+/// Child window classes that take typed characters (classic edit and rich
+/// edit controls; Windows 11 Notepad's tab text box is `RichEditD2DPT`).
+const TEXT_CLASSES: [&str; 6] = [
+    "Edit",
+    "RichEdit20W",
+    "RichEdit20A",
+    "RICHEDIT50W",
+    "RichEditD2DPT",
+    "Scintilla",
+];
+
+/// Whether a window class is a text box (Edit, RichEdit, Scintilla ...).
+pub fn is_text_class(class: &str) -> bool {
+    TEXT_CLASSES.contains(&class)
+}
+
+/// A child window of the target: (hwnd, class, visible).
+pub type Child = (isize, String, bool);
+
+/// Where background keys go: the focus, caret or active window when a
+/// thread of the target reports one; else the one visible text control
+/// among the target's children; else `top`. A backgrounded app reports no
+/// focus at all, and Windows 11 Notepad runs each tab's text box on a
+/// thread of its own: keys posted to the frame were dropped.
+pub fn key_window(candidates: &[isize], children: &[Child], top: isize) -> isize {
+    if let Some(h) = candidates.iter().copied().find(|h| *h != 0) {
+        return h;
+    }
+    let mut text = children
+        .iter()
+        .filter(|(h, class, visible)| *h != 0 && *visible && TEXT_CLASSES.contains(&class.as_str()));
+    match (text.next(), text.next()) {
+        (Some((h, _, _)), None) => *h,
+        // None, or several (which one has the caret is unknown): the frame.
+        _ => top,
+    }
+}
+
 /// `--private NAME`: the executable's file stem, case-insensitive
 /// (`notepad`, `Notepad.exe` and a full path all match notepad.exe).
 pub fn exe_matches(image_path: &str, name: &str) -> bool {
@@ -332,6 +370,32 @@ mod tests {
         );
         assert_eq!(first_window(&[0, 0, 9], 1), 9);
         assert_eq!(first_window(&[0, 0, 0], 1), 1, "the topmost window last");
+    }
+
+    #[test]
+    fn a_background_app_with_no_focus_types_into_its_one_visible_text_box() {
+        let c = |h, class: &str, visible| (h, class.to_string(), visible);
+        // Windows 11 Notepad, two tabs: one hidden and one shown text box.
+        let notepad = [
+            c(10, "Microsoft.UI.Content.DesktopChildSiteBridge", true),
+            c(11, "RichEditD2DPT", false),
+            c(12, "NotepadTextBox", true),
+            c(13, "RichEditD2DPT", true),
+        ];
+        assert_eq!(key_window(&[0, 0, 0], &notepad, 1), 13, "the shown tab, not the frame");
+        assert_eq!(key_window(&[0, 7, 0], &notepad, 1), 7, "a reported caret wins");
+        let two = [c(20, "Edit", true), c(21, "Edit", true)];
+        assert_eq!(
+            key_window(&[0, 0, 0], &two, 1),
+            1,
+            "two boxes: unknown which, the frame"
+        );
+        assert_eq!(key_window(&[0, 0, 0], &[], 1), 1);
+        assert_eq!(
+            key_window(&[0, 0, 0], &[c(30, "Edit", false)], 1),
+            1,
+            "hidden boxes never"
+        );
     }
 
     #[test]

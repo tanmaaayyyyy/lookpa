@@ -155,3 +155,65 @@ def test_without_verification_only_for_a_done_claim():
     assert (
         failure_message(claim) == "Task ended without verification: model said done but step_done returned no verdict"
     )
+
+
+def flaky_run(monkeypatch, errors, script="click 10 10\n"):
+    """A brain run whose first model streams raise `errors`, then work."""
+    from freefall.brain import loop
+
+    monkeypatch.setattr(loop, "TURN_RETRY_DELAYS", (0.0, 0.0))
+    monkeypatch.setenv("OPENAI_API_KEY", FAKE_KEY)
+    brain, provider, *_ = test_brain.make(script)
+    real, calls = provider.stream, []
+
+    async def stream(*args, **kwargs):
+        calls.append(1)
+        if len(calls) <= len(errors):
+            raise errors[len(calls) - 1]
+        async for chunk in real(*args, **kwargs):
+            yield chunk
+
+    provider.stream = stream
+    return brain, asyncio.run(brain.run("search for Jev")), calls
+
+
+def test_a_busy_model_is_retried_before_any_command_ran(monkeypatch):
+    brain, result, calls = flaky_run(monkeypatch, [ProviderError("HTTP 503 from x: busy")])
+    assert len(calls) >= 2 and result.status != "error" and result.turns >= 1, result
+
+
+def test_a_rejected_key_is_not_retried(monkeypatch):
+    _, result, calls = flaky_run(monkeypatch, [ProviderError("HTTP 401 from x: bad key")])
+    assert len(calls) == 1 and result.status == "error"
+
+
+def test_retries_are_bounded(monkeypatch):
+    errs = [ProviderError("HTTP 429 from x: slow down")] * 5
+    _, result, calls = flaky_run(monkeypatch, errs)
+    assert len(calls) == 3 and result.status == "error" and result.failed_model
+
+
+def test_a_stop_ends_the_retry_wait(monkeypatch):
+    from freefall.brain import loop
+
+    brain, *_ = test_brain.make("click 10 10\n")
+    brain.killswitch.trigger("stop")
+    assert asyncio.run(brain._backoff(30.0)) is False
+    assert loop.transient_model_error(httpx.ReadTimeout("")) is True
+
+
+def test_a_failure_after_a_command_was_parsed_is_not_retried(monkeypatch):
+    from freefall.brain import loop
+
+    monkeypatch.setattr(loop, "TURN_RETRY_DELAYS", (0.0, 0.0))
+    brain, provider, *_ = test_brain.make("click 10 10\n")
+    calls = []
+
+    async def stream(*args, **kwargs):
+        calls.append(1)
+        yield "click 10 10\n"
+        raise ProviderError("HTTP 503 from x: busy")
+
+    provider.stream = stream
+    result = asyncio.run(brain.run("search for Jev"))
+    assert len(calls) == 1 and result.status == "error"

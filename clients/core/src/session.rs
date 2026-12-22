@@ -12,12 +12,13 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::backend::{AxAction, Backends};
+use crate::draw::{self, Op, Overlay};
 use crate::lines::{self, Line};
 use crate::media::{self, MediaKind};
 use crate::plan::{self, Mapping};
 use crate::privacy::{self, CaptureScope, FrameGuard, TargetBinding};
 use crate::protocol::*;
-use crate::safety::{self, ConfirmPolicy, Decision, InputArbiter, UserEvent};
+use crate::safety::{self, Asker, ConfirmPolicy, Confirmer, Decision, InputArbiter, UserEvent};
 use crate::transport::{Incoming, Transport};
 
 #[derive(Debug, Clone)]
@@ -31,6 +32,8 @@ pub struct ClientConfig {
     /// `platform` in session.create (macos, windows, linux): the brain plans
     /// ctrl shortcuts on Windows and Linux. From the client name by default.
     pub platform: Option<String>,
+    /// This run uses Live mode: advertise it and take the model's voice.
+    pub live: bool,
 }
 
 impl ClientConfig {
@@ -42,6 +45,7 @@ impl ClientConfig {
             drive_consent: false,
             confirm: ConfirmPolicy::Deny,
             platform: platform_of(client_name).map(str::to_string),
+            live: false,
         }
     }
 }
@@ -49,8 +53,15 @@ impl ClientConfig {
 /// Drains the user's input since the last call (the OS monitor).
 pub type UserMonitor = Box<dyn FnMut() -> Vec<UserEvent>>;
 
+/// The capability a client with a working overlay adds to `session.create`.
+pub const CAP_DRAW: &str = "draw";
+
 const KEEP_FRAMES: usize = 16;
 const KEEP_TABLES: usize = 8;
+/// A Live run's extra capabilities.
+const CAP_LIVE: [&str; 2] = ["live", "voice.out"];
+/// Unplayed reply audio kept (24 kHz samples, two minutes).
+const KEEP_VOICE: usize = 24_000 * 120;
 
 pub struct Client<T: Transport> {
     pub cfg: ClientConfig,
@@ -60,6 +71,8 @@ pub struct Client<T: Transport> {
     ids: u64,
     pub session: Option<String>,
     seq: u32,
+    /// Push-to-talk chunks sent (media kind 2 has its own sequence).
+    audio_seq: u32,
     frames: VecDeque<(u32, Mapping)>,
     guard: FrameGuard,
     tables: VecDeque<(String, Vec<AxElement>)>,
@@ -77,6 +90,20 @@ pub struct Client<T: Transport> {
     /// brain messages and before every command, so takeover and Esc twice
     /// fire while a batch runs.
     monitor: Option<UserMonitor>,
+    /// Asks the user when `cfg.confirm` is `Ask`.
+    confirmer: Option<Confirmer>,
+    /// Asks without blocking (open-microphone modes); used instead of `confirmer`.
+    asker: Option<Box<dyn Asker>>,
+    /// The open question: its confirm id and when silence becomes a no.
+    question: Option<(String, Instant)>,
+    /// The Live model's voice, not taken yet.
+    voice: Vec<i16>,
+    /// The Live session is on (the Stop button stays on screen).
+    live_on: bool,
+    /// What the brain said about its speech-to-text: true = on this computer.
+    pub voice_local: bool,
+    /// Shows drawings and the Stop button; None: no `draw` capability.
+    overlay: Option<Box<dyn Overlay>>,
     /// Local-only notes (never sent to the brain or a model).
     pub log: Vec<String>,
     pub said: Vec<String>,
@@ -95,6 +122,7 @@ impl<T: Transport> Client<T> {
             ids: 0,
             session: None,
             seq: 0,
+            audio_seq: 0,
             frames: VecDeque::new(),
             guard,
             tables: VecDeque::new(),
@@ -106,6 +134,13 @@ impl<T: Transport> Client<T> {
             finished: Vec::new(),
             stopped: false,
             monitor: None,
+            confirmer: None,
+            asker: None,
+            question: None,
+            voice: Vec::new(),
+            live_on: false,
+            voice_local: false,
+            overlay: None,
             log: Vec::new(),
             said: Vec::new(),
             labels: Vec::new(),
@@ -127,6 +162,35 @@ impl<T: Transport> Client<T> {
         self.t.send_text(text)
     }
 
+    /// Background mode: tell the brain's safety gate where typed keys land
+    /// (`client.state` `ax_focus`), so a space or Return in text is not
+    /// refused as "the focused element is unknown". Sent only when the
+    /// backend can name it; `after_cmd` lets the brain drop a report that a
+    /// later focus-moving line made stale.
+    fn report_focus(&mut self) -> Result<(), String> {
+        if self.cfg.mode != Mode::Background {
+            return Ok(());
+        }
+        let Some(target) = self.binding() else {
+            return Ok(());
+        };
+        let Some((role, title)) = self.b.input.key_focus(target) else {
+            return Ok(());
+        };
+        let state = ClientState {
+            held: self.b.input.held(),
+            frontmost_app: None,
+            pointer: Point { x: 0.0, y: 0.0 },
+            drive_consent: None,
+            ax_focus: Some(AxFocus {
+                role,
+                title,
+                after_cmd: self.results.last().map(|r| r.cmd_id.clone()),
+            }),
+        };
+        self.send(ev::CLIENT_STATE, &state)
+    }
+
     fn binding(&self) -> Option<TargetBinding> {
         self.cfg.scope.binding()
     }
@@ -144,6 +208,12 @@ impl<T: Transport> Client<T> {
         let mut capabilities = vec![CAPABILITIES[0].to_string()];
         if target_app.is_some() {
             capabilities.push(CAPABILITIES[1].to_string()); // element tables need a bound target
+        }
+        if self.overlay.is_some() {
+            capabilities.push(CAP_DRAW.to_string()); // only when the overlay really started
+        }
+        if self.cfg.live {
+            capabilities.extend(CAP_LIVE.map(String::from));
         }
         // The brain uses the first display until the frame metadata arrives.
         let mut displays = self.b.capture.displays();
@@ -182,12 +252,63 @@ impl<T: Transport> Client<T> {
         self.send(ev::INPUT_TEXT_APPEND, &json!({ "text": text }))
     }
 
+    /// One push-to-talk chunk: little-endian PCM16, 24 kHz mono (as the
+    /// macOS client). The brain keeps it until [`Client::end_audio`].
+    pub fn send_audio(&mut self, pcm16_le: &[u8]) -> Result<(), String> {
+        self.audio_seq = self.audio_seq.wrapping_add(1);
+        let frame = media::encode(MediaKind::AudioIn, self.now(), self.audio_seq, pcm16_le);
+        self.t.send_binary(frame)
+    }
+
+    /// Push to talk released: the brain transcribes what it got and starts a
+    /// task from the text. `pointer` is where a spoken "click" lands.
+    pub fn end_audio(&mut self, pointer: Option<Point>) -> Result<(), String> {
+        let data = match pointer {
+            Some(p) => json!({ "pointer": p }),
+            None => json!({}),
+        };
+        self.send(ev::INPUT_AUDIO_END, &data)
+    }
+
+    /// Start the always-on Live session: from its `live.state` on, every
+    /// [`Client::send_audio`] goes to the live model. `speak`: send its voice.
+    pub fn live_start(&mut self, provider: &str, speak: bool) -> Result<(), String> {
+        let data = brain::LiveStart {
+            provider: Some(provider.to_string()),
+            speak: Some(speak),
+        };
+        self.send(ev::LIVE_START, &data)
+    }
+
+    pub fn live_stop(&mut self) -> Result<(), String> {
+        self.live_on = false;
+        self.voice.clear();
+        self.send(ev::LIVE_STOP, &json!({}))
+    }
+
+    /// The Live model's voice received since the last call (24 kHz mono).
+    pub fn take_voice(&mut self) -> Vec<i16> {
+        std::mem::take(&mut self.voice)
+    }
+
+    /// Forget the recording sent so far (muted while speaking). The brain has
+    /// no other word for it than a stop, so call it only with no task running.
+    pub fn cancel_audio(&mut self) -> Result<(), String> {
+        let nack = InputNack {
+            scope: NackScope::UserInput,
+            cmd_ids: Vec::new(),
+            released: Vec::new(),
+        };
+        self.send(ev::INPUT_NACK, &nack)
+    }
+
     /// Capture and send one frame if the scope allows it, then the target's
     /// element table (Private mode). Returns whether a frame was sent.
     pub fn capture_once(&mut self) -> Result<bool, String> {
         if self.stopped || self.guard.tripped().is_some() {
             return Ok(false);
         }
+        self.report_focus()?;
         // Live layout first (#748): bounds, windows and input must agree
         // with the OS right now, not with startup coordinates.
         self.b.capture.refresh();
@@ -286,12 +407,16 @@ impl<T: Transport> Client<T> {
     /// Receive and handle at most one message, and carry on after a `wait`
     /// that is over. Returns early when a `wait` ends before `timeout`.
     pub fn pump(&mut self, timeout: Duration) -> Result<Option<BrainEvent>, String> {
+        self.poll_question()?;
         let left = |t: Instant| t.saturating_duration_since(Instant::now());
         let timeout = self.wake.map_or(timeout, |t| timeout.min(left(t)));
         let text = match self.t.recv(timeout)? {
             // Only when nothing has arrived: a stop already sent comes first.
             None => return self.run_queue().map(|_| None),
-            Some(Incoming::Binary(_)) => return Ok(None), // agent voice: not in this skeleton
+            Some(Incoming::Binary(b)) => {
+                self.take_media(&b);
+                return Ok(None);
+            }
             Some(Incoming::Closed) => return Err("brain closed the session".into()),
             Some(Incoming::Text(t)) => t,
         };
@@ -300,27 +425,114 @@ impl<T: Transport> Client<T> {
         Ok(Some(event))
     }
 
+    /// The live model's voice; anything else binary is not for a client.
+    fn take_media(&mut self, frame: &[u8]) {
+        if !self.live_on || self.stopped {
+            return;
+        }
+        if let Ok((MediaKind::VoiceOut, _, _, pcm)) = media::decode(frame) {
+            let room = KEEP_VOICE.saturating_sub(self.voice.len());
+            let samples = pcm.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]));
+            self.voice.extend(samples.take(room));
+        }
+    }
+
+    /// A question is on screen, waiting for the user's key.
+    pub fn question_open(&self) -> bool {
+        self.question.is_some()
+    }
+
+    fn poll_question(&mut self) -> Result<(), String> {
+        let Some((_, deadline)) = &self.question else {
+            return Ok(());
+        };
+        let late = Instant::now() >= *deadline;
+        match self.asker.as_mut().and_then(|a| a.answer()) {
+            Some(yes) => self.settle_question(yes && !late),
+            None if late => self.settle_question(false),
+            None => Ok(()),
+        }
+    }
+
+    /// Answer the open question, if there is one.
+    fn settle_question(&mut self, approved: bool) -> Result<(), String> {
+        let Some((confirm_id, _)) = self.question.take() else {
+            return Ok(());
+        };
+        if let Some(a) = self.asker.as_mut() {
+            a.close(approved);
+        }
+        self.log.push(format!("confirm {approved:?}"));
+        self.send(ev::CONFIRM_REPLY, &ConfirmReply { confirm_id, approved })
+    }
+
+    /// Open a question on the non-blocking asker; false when there is none.
+    fn open_question(&mut self, r: &ConfirmRequest) -> Result<bool, String> {
+        if self.stopped || self.cfg.confirm != ConfirmPolicy::Ask || self.asker.is_none() {
+            return Ok(false);
+        }
+        self.settle_question(false)?; // never two at once: the older one was not answered
+        let wait = safety::ask_wait(r.countdown_s);
+        if let Some(a) = self.asker.as_mut() {
+            a.open(&r.summary, wait);
+        }
+        self.log.push(format!("asking: {}", r.summary));
+        self.question = Some((r.confirm_id.clone(), Instant::now() + wait));
+        Ok(true)
+    }
+
     fn handle(&mut self, event: &BrainEvent) -> Result<(), String> {
         match event {
-            BrainEvent::SessionCreated(c) => self.session = Some(c.session.clone()),
+            BrainEvent::SessionCreated(c) => {
+                self.session = Some(c.session.clone());
+                self.voice_local = c.voice_local == Some(true);
+            }
+            BrainEvent::LiveState(l) => {
+                self.live_on = l.on && self.cfg.live && !self.stopped;
+                if !self.live_on {
+                    self.voice.clear();
+                }
+                self.overlay_busy(self.live_on);
+            }
+            BrainEvent::LiveTranscript(_) | BrainEvent::LiveActivity(_) => {}
             BrainEvent::Label(l) => {
                 if matches!(l.label.as_str(), "Paused" | "Listening") {
                     // The task ended. As on macOS, what is left never runs and
                     // nothing stays held; the brain forgets its holds here too.
                     self.queue.clear();
                     self.wake = None;
+                    self.settle_question(false)?; // a spoken stop withdraws the question
                     self.release_input();
+                    self.overlay_end();
+                } else {
+                    self.overlay_busy(true);
                 }
                 self.labels.push(l.label.clone());
             }
             BrainEvent::Say(s) => self.said.push(s.text.clone()),
             BrainEvent::Error(e) => self.log.push(format!("brain error {}: {}", e.code, e.message)),
             BrainEvent::Commands(c) => {
+                // The next step: what the last one drew fades away (kept drawings stay).
+                if c.cmds.iter().any(|c| acts(&c.line)) {
+                    self.overlay_op(Op::ClearUnkept);
+                }
+                self.overlay_busy(true);
                 self.queue.extend(c.cmds.iter().cloned());
                 self.run_queue()?;
             }
             BrainEvent::ConfirmRequest(r) => {
-                let approved = self.cfg.confirm == ConfirmPolicy::Approve && !self.stopped;
+                if self.open_question(r)? {
+                    return Ok(());
+                }
+                let approved = !self.stopped
+                    && match self.cfg.confirm {
+                        ConfirmPolicy::Deny => false,
+                        ConfirmPolicy::Approve => true,
+                        ConfirmPolicy::Ask => self
+                            .confirmer
+                            .as_mut()
+                            .is_some_and(|ask| ask(&r.summary, safety::ask_wait(r.countdown_s))),
+                    };
                 self.log.push(format!("confirm {:?}: {}", approved, r.summary));
                 self.send(
                     ev::CONFIRM_REPLY,
@@ -417,6 +629,9 @@ impl<T: Transport> Client<T> {
         if self.stopped {
             return Err("bad_command: stopped by the user".into());
         }
+        if draw::is_draw_line(&c.line) {
+            return self.run_draw(c);
+        }
         let line = lines::parse(&c.line).map_err(|e| format!("bad_command: {e}"))?;
         if !line.posts_input() {
             return Ok(json!({ "via": "noop" }));
@@ -463,6 +678,64 @@ impl<T: Transport> Client<T> {
         }
     }
 
+    /// A drawing line: shown on the overlay in every mode, Guide included. It
+    /// never posts input. Without an overlay the line is refused, so the brain
+    /// reads it as feedback (this client never advertised `draw` then).
+    fn run_draw(&mut self, c: &WireCommand) -> Result<Value, String> {
+        if self.overlay.is_none() {
+            return Err("bad_command: drawing is not available on this client".into());
+        }
+        let seq = c.frame_seq.or(c.seq).ok_or("no_frame_mapping")?;
+        let mapping = self
+            .frames
+            .iter()
+            .find(|(s, _)| *s == seq)
+            .map(|(_, m)| *m)
+            .ok_or("no_frame_mapping")?;
+        let table = self.last_table.clone();
+        let elements = |n: u32| {
+            table
+                .as_ref()
+                .and_then(|(els, _)| els.iter().find(|e| e.n == Some(n)))
+                .map(|e| [e.x, e.y, e.w, e.h])
+        };
+        let op = draw::op_for(&c.line, &mapping, &elements)?;
+        match self.overlay.as_mut() {
+            Some(o) => o.apply(op)?,
+            None => return Err("bad_command: drawing is not available on this client".into()),
+        }
+        Ok(json!({ "via": "overlay" }))
+    }
+
+    fn overlay_op(&mut self, op: Op) {
+        if let Some(o) = self.overlay.as_mut()
+            && let Err(e) = o.apply(op)
+        {
+            self.log.push(format!("overlay: {e}"));
+        }
+    }
+
+    fn overlay_busy(&mut self, busy: bool) {
+        if let Some(o) = self.overlay.as_mut() {
+            o.set_busy(busy);
+        }
+    }
+
+    /// The task is over (done, stopped, Esc twice, the Stop button): every
+    /// drawing goes and the Stop button with it.
+    fn overlay_end(&mut self) {
+        self.overlay_op(Op::Clear);
+        // A paid stream that is still on keeps its Stop button.
+        self.overlay_busy(self.live_on && !self.stopped);
+    }
+
+    /// Show drawings and the Stop button on `overlay`; the session then says
+    /// `draw` in `session.create`. Call before [`Client::start`], and only
+    /// with an overlay that started.
+    pub fn set_overlay(&mut self, overlay: Box<dyn Overlay>) {
+        self.overlay = Some(overlay);
+    }
+
     /// Let go of every key and button the agent holds (drive mode), as a stop
     /// does: a held mouse button goes back to where it went down first.
     /// Returns the names released; a failure is logged, never fatal.
@@ -492,6 +765,19 @@ impl<T: Transport> Client<T> {
     /// every command.
     pub fn set_user_monitor(&mut self, monitor: UserMonitor) {
         self.monitor = Some(monitor);
+    }
+
+    /// Ask the user about risky steps from now on (`ConfirmPolicy::Ask`).
+    pub fn set_confirmer(&mut self, confirmer: Confirmer) {
+        self.confirmer = Some(confirmer);
+        self.cfg.confirm = ConfirmPolicy::Ask;
+    }
+
+    /// [`Client::set_confirmer`] for the open-microphone modes: the question
+    /// stays open while the session goes on.
+    pub fn set_asker(&mut self, asker: Box<dyn Asker>) {
+        self.asker = Some(asker);
+        self.cfg.confirm = ConfirmPolicy::Ask;
     }
 
     /// Feed everything the user did since the last poll to the session.
@@ -615,10 +901,16 @@ impl<T: Transport> Client<T> {
             Decision::Interrupt => NackScope::UserInput,
             Decision::KillAll => {
                 self.stopped = true;
+                self.live_on = false;
+                self.voice.clear();
+                self.settle_question(false)?;
                 NackScope::Escape
             }
         };
         let released = self.release_input();
+        if d == Decision::KillAll {
+            self.overlay_end();
+        }
         self.wake = None;
         let cmd_ids: Vec<String> = self.queue.drain(..).map(|c| c.cmd_id).collect();
         let at = self.now();
@@ -652,6 +944,7 @@ impl<T: Transport> Client<T> {
             frontmost_app: privacy::frontmost_for_wire(frontmost, &self.cfg.scope),
             pointer,
             drive_consent: (self.cfg.mode == Mode::Drive).then_some(self.cfg.drive_consent),
+            ax_focus: None,
         };
         self.send(ev::CLIENT_STATE, &state)
     }
@@ -661,5 +954,12 @@ impl<T: Transport> Client<T> {
 impl<T: Transport> Drop for Client<T> {
     fn drop(&mut self) {
         let _ = self.release_input();
+        self.overlay_end();
     }
+}
+
+/// A line that acts or asks for a new look at the screen (anything but a
+/// drawing, a spoken line or a wait): a new step.
+fn acts(line: &str) -> bool {
+    !draw::is_draw_line(line) && !matches!(lines::parse(line), Ok(Line::NoInput { .. } | Line::Wait { .. }))
 }

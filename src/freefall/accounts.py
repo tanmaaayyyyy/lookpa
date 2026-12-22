@@ -12,10 +12,11 @@ Same boundary as the ChatGPT plan provider (providers/chatgpt.py):
   tokens; the CLI keeps its own state. The output is reduced to a category and
   dropped (it can hold an email address or a masked key).
 
-Only a ChatGPT sign-in can be used as a model today (`chatgpt:`). Anthropic's
-terms do not let other apps route requests through a Claude Free, Pro, Max or
-Ultra plan, so a signed-in Claude Code leads to an Anthropic API key instead.
-There is no Antigravity route yet. Kept in step with
+A ChatGPT sign-in is used as a model with `chatgpt:`, a Claude sign-in with
+`claude-cli:` (it runs the user's own unmodified `claude -p`; Anthropic's terms
+do not let an app hold or route a Claude plan's credentials itself, so it never
+does: see providers/claude_cli.py and docs/claude-plan.md). There is no
+Antigravity route yet. Kept in step with
 app/Sources/FreefallCore/AgentAccounts.swift.
 """
 
@@ -91,7 +92,7 @@ CLIS = (
         "claude",
         ("auth", "status"),
         "Claude",
-        "an Anthropic API key (other apps may not use a Claude plan)",
+        "provider claude-cli: (your Claude plan, no API key)",
         _classify_claude,
     ),
     AgentCLI(
@@ -119,7 +120,7 @@ def find(cli: AgentCLI, env: dict[str, str] | None = None, home: Path | None = N
         if folder in seen or not chatgpt._safe_owner(Path(folder)):
             continue
         seen.add(folder)
-        found = chatgpt.trusted_executable(os.path.join(folder, cli.binary))
+        found = chatgpt.cli_in(folder, cli.binary)
         if found:
             return found
     return None
@@ -172,6 +173,32 @@ def check(cli: AgentCLI, env: dict[str, str] | None = None, home: Path | None = 
     if r is None:
         return TIMED_OUT
     return cli.classify(*r)
+
+
+def login(cli: AgentCLI, env: dict[str, str] | None = None, home: Path | None = None, wait: float = 900.0) -> bool:
+    """Run the official `<cli> auth login` for the user to complete: in its own visible console on
+    Windows, in this terminal elsewhere. Waits up to `wait` s. True when it ran; whether the user
+    signed in is for `check` to say. The program, never Freefall, handles the sign-in."""
+    if cli.id != "claude":
+        return False
+    env = dict(os.environ if env is None else env)
+    home = home or Path.home()
+    exe = find(cli, env, home)
+    if not exe:
+        return False
+    child = chatgpt.child_env(exe, env, home)
+    child.update({k: env[k] for k in _CONFIG_VARS if k in env})
+    flags = subprocess.CREATE_NEW_CONSOLE if os.name == "nt" else 0  # type: ignore[attr-defined]
+    try:
+        p = subprocess.Popen([exe, "auth", "login"], env=child, cwd=str(home), creationflags=flags)
+    except OSError:
+        return False
+    try:
+        p.wait(wait)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
+    return True
 
 
 def detect(
