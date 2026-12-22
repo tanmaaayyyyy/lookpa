@@ -21,7 +21,7 @@ pub fn answer(line: &str) -> Option<bool> {
 /// The question shown to the user.
 pub fn question(summary: &str, wait: Duration, how: &str) -> String {
     format!(
-        "Freefall wants to: {summary}\n  Allow? {how} (no answer in {} s = no)",
+        "LookPa wants to: {summary}\n  Allow? {how} (no answer in {} s = no)",
         wait.as_secs()
     )
 }
@@ -40,16 +40,14 @@ impl LineAsker {
     /// Lines typed in this console.
     pub fn stdin() -> Self {
         let (tx, rx) = channel();
-        let _ = std::thread::Builder::new()
-            .name("freefall-stdin".into())
-            .spawn(move || {
-                for line in std::io::stdin().lock().lines() {
-                    let Ok(l) = line else { break };
-                    if tx.send(l).is_err() {
-                        break;
-                    }
+        let _ = std::thread::Builder::new().name("lookpa-stdin".into()).spawn(move || {
+            for line in std::io::stdin().lock().lines() {
+                let Ok(l) = line else { break };
+                if tx.send(l).is_err() {
+                    break;
                 }
-            });
+            }
+        });
         LineAsker::new(rx)
     }
 

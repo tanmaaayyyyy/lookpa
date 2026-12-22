@@ -29,9 +29,9 @@ pub struct Logs {
 }
 
 impl Logs {
-    /// `FREEFALL_LOG_DIR`, else `<home>\logs`.
+    /// `LOOKPA_LOG_DIR`, else `<home>\logs`.
     pub fn new(home: &Path) -> Logs {
-        let dir = std::env::var_os("FREEFALL_LOG_DIR")
+        let dir = std::env::var_os("LOOKPA_LOG_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join("logs"));
         Logs {
@@ -102,10 +102,10 @@ fn read(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// The Python that runs the brain: `FREEFALL_PYTHON`, a `.venv` above the
+/// The Python that runs the brain: `LOOKPA_PYTHON`, a `.venv` above the
 /// tray's folder (a source checkout), the bundled one beside it, else `python`.
 pub fn resolve_python() -> PathBuf {
-    if let Some(p) = std::env::var_os("FREEFALL_PYTHON")
+    if let Some(p) = std::env::var_os("LOOKPA_PYTHON")
         .map(PathBuf::from)
         .filter(|p| p.exists())
     {
@@ -126,23 +126,23 @@ pub fn resolve_python() -> PathBuf {
     PathBuf::from("python")
 }
 
-/// `freefall-windows.exe`: `FREEFALL_WINDOWS_EXE`, else beside the tray.
+/// `lookpa-windows.exe`: `LOOKPA_WINDOWS_EXE`, else beside the tray.
 pub fn resolve_client() -> Result<PathBuf, String> {
-    if let Some(p) = std::env::var_os("FREEFALL_WINDOWS_EXE").map(PathBuf::from) {
+    if let Some(p) = std::env::var_os("LOOKPA_WINDOWS_EXE").map(PathBuf::from) {
         return if p.exists() {
             Ok(p)
         } else {
             Err(format!(
-                "FREEFALL_WINDOWS_EXE points at {}, which does not exist.",
+                "LOOKPA_WINDOWS_EXE points at {}, which does not exist.",
                 p.display()
             ))
         };
     }
     let beside = std::env::current_exe()
         .ok()
-        .and_then(|e| e.parent().map(|d| d.join("freefall-windows.exe")))
+        .and_then(|e| e.parent().map(|d| d.join("lookpa-windows.exe")))
         .filter(|p| p.exists());
-    beside.ok_or_else(|| "freefall-windows.exe is not next to the tray app.".to_string())
+    beside.ok_or_else(|| "lookpa-windows.exe is not next to the tray app.".to_string())
 }
 
 /// Is `port` free on loopback right now?
@@ -194,7 +194,7 @@ fn spawn_hidden(program: &Path, args: &[String], log: &Path) -> Result<Child, St
         .env("PYTHONUNBUFFERED", "1")
         .env("PYTHONIOENCODING", "utf-8")
         // The client asks in a dialog: it has no console to ask in.
-        .env("FREEFALL_CONSENT_DIALOG", "1")
+        .env("LOOKPA_CONSENT_DIALOG", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::from(out))
         .stderr(Stdio::from(err))

@@ -363,7 +363,7 @@ pub fn run_hands_free<T: Transport>(
     if !c.voice_local {
         return Err(
             "hands-free listening needs a brain that turns speech into text on this PC, or everything said \
-             near it would go to a cloud service: start it with `freefall serve --stt parakeet:v3`"
+             near it would go to a cloud service: start it with `lookpa serve --stt parakeet:v3`"
                 .into(),
         );
     }

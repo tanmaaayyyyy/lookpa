@@ -9,13 +9,13 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from freefall.brain import RunResult
-from freefall.config import Config
-from freefall.providers import _http, get_provider
-from freefall.providers.base import Message, ProviderError
-from freefall.redact import error_text
-from freefall.server.session import failure_message
-from freefall.types import Frame
+from lookpa.brain import RunResult
+from lookpa.config import Config
+from lookpa.providers import _http, get_provider
+from lookpa.providers.base import Message, ProviderError
+from lookpa.redact import error_text
+from lookpa.server.session import failure_message
+from lookpa.types import Frame
 
 import test_brain
 
@@ -200,7 +200,7 @@ def test_without_verification_only_for_a_done_claim():
 
 def flaky_run(monkeypatch, errors, script="click 10 10\n"):
     """A brain run whose first model streams raise `errors`, then work."""
-    from freefall.brain import loop
+    from lookpa.brain import loop
 
     monkeypatch.setenv("OPENAI_API_KEY", FAKE_KEY)
     brain, provider, *_ = test_brain.make(script)
@@ -235,13 +235,13 @@ def test_retries_are_bounded(monkeypatch):
 
 
 def test_a_timeout_counts_as_transient():
-    from freefall.brain import loop
+    from lookpa.brain import loop
 
     assert loop.transient_model_error(httpx.ReadTimeout("")) is True
 
 
 def test_a_failure_after_a_command_was_parsed_is_not_retried(monkeypatch):
-    from freefall.brain import loop
+    from lookpa.brain import loop
 
     brain, provider, *_ = test_brain.make("click 10 10\n")
     brain._blip_sleep = AsyncMock()

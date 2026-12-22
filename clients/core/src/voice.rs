@@ -106,7 +106,7 @@ pub struct VoiceIo {
     /// Where the run stands, for an on-screen badge; called on every change.
     pub show: Box<dyn FnMut(VoiceState)>,
     /// What the brain understood (the task title), so the badge can say it
-    /// before Freefall acts; called when a task starts.
+    /// before LookPa acts; called when a task starts.
     pub heard: Box<dyn FnMut(&str)>,
 }
 
@@ -184,13 +184,13 @@ struct Recording {
     chunker: PcmChunker,
     samples: usize,
     peak: i16,
-    /// Every sample, kept only when FREEFALL_VOICE_WAV asks for a copy.
+    /// Every sample, kept only when LOOKPA_VOICE_WAV asks for a copy.
     kept: Option<Vec<i16>>,
 }
 
 /// Opt-in, for diagnosing what the brain heard: the last utterance is
 /// written to this WAV file (24 kHz mono PCM16). Off unless set.
-const SAVE_ENV: &str = "FREEFALL_VOICE_WAV";
+const SAVE_ENV: &str = "LOOKPA_VOICE_WAV";
 
 impl Recording {
     fn new() -> Self {
@@ -202,7 +202,7 @@ impl Recording {
         }
     }
 
-    /// Write the kept samples where FREEFALL_VOICE_WAV says; a note for the console.
+    /// Write the kept samples where LOOKPA_VOICE_WAV says; a note for the console.
     fn save(&self) -> Option<String> {
         let kept = self.kept.as_ref()?;
         let path = std::env::var_os(SAVE_ENV)?;
@@ -534,7 +534,7 @@ mod tests {
     fn session() -> (Client<MemTransport>, MemTransport) {
         let (transport, mut brain) = mem_pair();
         let (backends, _) = fakes::backends(None);
-        let mut c = Client::new(ClientConfig::new("freefall-windows/test"), transport, backends);
+        let mut c = Client::new(ClientConfig::new("lookpa-windows/test"), transport, backends);
         let created = json!({"session": "s_1", "brain": "test"});
         brain
             .send_text(encode(ev::SESSION_CREATED, Some("s_1"), 0.0, 1, &created))

@@ -6,9 +6,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from freefall.config import Config
-from freefall.server.session import Session
-from freefall.types import Frame
+from lookpa.config import Config
+from lookpa.server.session import Session
+from lookpa.types import Frame
 
 
 def app_fields(mcp):

@@ -6,7 +6,7 @@ use crate::launch::{self, Logs, Running, StartPlan};
 use crate::settings::{self, Listen, Mode, Settings};
 use crate::shell::{self, Menu};
 use crate::state::{self, Event, TrayState};
-use freefall_client_core::consent::Consent;
+use lookpa_client_core::consent::Consent;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -87,7 +87,7 @@ impl App {
         self.refresh();
         self.logs.note(&format!("{event:?} -> {:?}", self.state));
         if let TrayState::Error(why) = &self.state {
-            shell::notify(self.hwnd, "Freefall", why, true);
+            shell::notify(self.hwnd, "LookPa", why, true);
         }
     }
 
@@ -97,7 +97,7 @@ impl App {
             return true;
         }
         let text = format!("{}\n\nAllow {}?", consent.screen, consent.name);
-        if !shell::message_box(self.hwnd, &format!("Freefall: {}", consent.name), &text, true) {
+        if !shell::message_box(self.hwnd, &format!("LookPa: {}", consent.name), &text, true) {
             return false;
         }
         consent
@@ -197,7 +197,7 @@ impl App {
             .and_then(|hk| shell::register_hotkey(self.hwnd, HOTKEY_ID, hk, &self.settings.hotkey));
         if let Err(e) = outcome {
             self.logs.note(&e);
-            shell::notify(self.hwnd, "Freefall hotkey", &e, true);
+            shell::notify(self.hwnd, "LookPa hotkey", &e, true);
         }
     }
 
@@ -206,7 +206,7 @@ impl App {
         let m = Menu::new();
         m.item(
             0,
-            &format!("Status: {}", self.state.tooltip().trim_start_matches("Freefall: ")),
+            &format!("Status: {}", self.state.tooltip().trim_start_matches("LookPa: ")),
             false,
             false,
         );
@@ -308,7 +308,7 @@ impl App {
             }
             ID_SIGN_IN => {
                 if let Err(e) = launch::open_sign_in_console() {
-                    shell::notify(self.hwnd, "Freefall", &e, true);
+                    shell::notify(self.hwnd, "LookPa", &e, true);
                 }
             }
             ID_LOG => {
@@ -394,7 +394,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_POKE => {
-            with_app(|a| shell::notify(a.hwnd, "Freefall", "Freefall is already running here.", false));
+            with_app(|a| shell::notify(a.hwnd, "LookPa", "LookPa is already running here.", false));
             LRESULT(0)
         }
         WM_DESTROY => {
@@ -417,7 +417,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     }
 }
 
-const CLASS: PCWSTR = w!("FreefallTrayWindow");
+const CLASS: PCWSTR = w!("LookPaTrayWindow");
 
 pub fn main() -> i32 {
     if !shell::first_instance() {
@@ -430,7 +430,7 @@ pub fn main() -> i32 {
         return 0;
     }
     let Some(home) = settings::home_dir() else {
-        eprintln!("no place to keep settings (set FREEFALL_HOME)");
+        eprintln!("no place to keep settings (set LOOKPA_HOME)");
         return 2;
     };
     let logs = Logs::new(&home);
@@ -456,7 +456,7 @@ pub fn main() -> i32 {
         match CreateWindowExW(
             WINDOW_EX_STYLE(0),
             CLASS,
-            w!("Freefall tray"),
+            w!("LookPa tray"),
             WS_OVERLAPPED,
             0,
             0,
@@ -497,7 +497,7 @@ pub fn main() -> i32 {
     shell::tray_add(hwnd, app.icons[0], &app.state.tooltip(), WM_TRAY);
     app.register_hotkey();
     if let Some(n) = note {
-        shell::notify(hwnd, "Freefall", &n, true);
+        shell::notify(hwnd, "LookPa", &n, true);
     }
     APP.with(|a| *a.borrow_mut() = Some(app));
     // SAFETY: standard message loop on the thread that owns the window.

@@ -49,10 +49,10 @@ impl TrayState {
     /// Icon tooltip (Windows cuts it at 127 characters).
     pub fn tooltip(&self) -> String {
         let text = match self {
-            TrayState::Idle => "Freefall: idle".to_string(),
-            TrayState::Starting => "Freefall: starting...".to_string(),
-            TrayState::Running => "Freefall: running".to_string(),
-            TrayState::Error(why) => format!("Freefall: {why}"),
+            TrayState::Idle => "LookPa: idle".to_string(),
+            TrayState::Starting => "LookPa: starting...".to_string(),
+            TrayState::Running => "LookPa: running".to_string(),
+            TrayState::Error(why) => format!("LookPa: {why}"),
         };
         text.chars().take(120).collect()
     }

@@ -2,12 +2,12 @@ import asyncio
 
 import pytest
 
-from freefall.act.events import HeldState, plan_events, release_all
-from freefall.act.mapping import Mapping
-from freefall.commands import Command, Rejected, parse_line
-from freefall.decide.fake import FakeDecider
-from freefall.providers.gemini_computer_use import action_to_lines
-from freefall.safety.gate import SafetyGate
+from lookpa.act.events import HeldState, plan_events, release_all
+from lookpa.act.mapping import Mapping
+from lookpa.commands import Command, Rejected, parse_line
+from lookpa.decide.fake import FakeDecider
+from lookpa.providers.gemini_computer_use import action_to_lines
+from lookpa.safety.gate import SafetyGate
 from brain_host import as_brain_host
 
 
@@ -56,8 +56,8 @@ def test_mouse_hold_is_risk_checked():
 
 
 def test_gemini_vendors_registered(monkeypatch):
-    from freefall.config import Config
-    from freefall.providers import get_provider
+    from lookpa.config import Config
+    from lookpa.providers import get_provider
 
     monkeypatch.setenv("GEMINI_API_KEY", "g")
     assert "gemini" in get_provider("gemini-live:gemini-4-live", Config()).name

@@ -1,7 +1,7 @@
 //! Draw lines: shapes, ink and the answer card on the client's overlay.
 //!
 //! The brain sends them as ordinary `computer.commands` lines (the grammar of
-//! `protocol/freefall-protocol.v1.json` `x-draw`, same as `src/freefall/draw.py`)
+//! `protocol/lookpa-protocol.v1.json` `x-draw`, same as `src/lookpa/draw.py`)
 //! to clients whose `session.create` capabilities include `draw`. They never
 //! post input and are acknowledged with `observed.via = overlay` in every
 //! mode, Guide included.
@@ -310,7 +310,7 @@ fn element_ref(t: &str) -> Option<u32> {
         .filter(|n| (1..=999_999).contains(n))
 }
 
-/// Text that asks for a credential: Freefall never asks on screen.
+/// Text that asks for a credential: LookPa never asks on screen.
 pub fn asks_for_secret(text: &str) -> bool {
     const ASKS: [&str; 16] = [
         "enter", "type", "give", "send", "share", "tell", "provide", "paste", "input", "write", "re-enter", "reenter",
@@ -398,7 +398,7 @@ fn text_of(raw: &str, verb: &str) -> Result<String, String> {
     };
     if asks_for_secret(&text) {
         return Err(format!(
-            "{verb} text asks for a password or code: Freefall never asks for one on screen"
+            "{verb} text asks for a password or code: LookPa never asks for one on screen"
         ));
     }
     Ok(text)

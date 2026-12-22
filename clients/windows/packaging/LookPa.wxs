@@ -1,0 +1,73 @@
+<!--
+  LookPa for Windows: the client binary and the bundled brain (python.org's
+  signed embeddable CPython with the brain and its pinned dependencies). WiX
+  Toolset 5 and its UI extension, built by build-msi.ps1, which stages the
+  files and passes the three variables below.
+  Per-machine install into Program Files; bin\ goes on PATH. A Start menu
+  entry "LookPa" runs lookpa.cmd, which starts the brain and asks for
+  tasks. The installer shows the license, progress, and a last page that says
+  where LookPa went and how to start it. Apps and features lists it.
+
+  Built on the public msi job, which also installs it, checks the Start menu
+  entry and the Apps and features entry, and removes it (check-msi.ps1).
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package
+      Name="LookPa"
+      Manufacturer="LookPa"
+      Version="$(var.Version)"
+      UpgradeCode="87B8EB71-867C-4D9D-89FE-D0094B159735"
+      Scope="perMachine"
+      Compressed="yes">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of LookPa is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <!-- Apps and features: links. No Modify button (there is one feature):
+         WixUI_Minimal below sets ARPNOMODIFY itself, and setting it here too
+         fails the build (WIX0091, duplicate property). -->
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="LookPa" />
+    </StandardDirectory>
+
+    <!-- Everything build-msi.ps1 staged: bin\, brain\, lookpa.cmd, lookpa-brain.cmd, LICENSE.txt. -->
+    <ComponentGroup Id="Staged" Directory="INSTALLFOLDER">
+      <Files Include="$(var.StageDir)\**" />
+    </ComponentGroup>
+
+    <Component Id="PathEntry" Directory="INSTALLFOLDER" Guid="21E83F22-4AA6-4D1E-927C-83F55800566C">
+      <Environment Id="LookPaPath" Name="PATH" Value="[INSTALLFOLDER]bin" Permanent="no" Part="last" Action="set" System="yes" />
+    </Component>
+
+    <!-- The Start menu entry, for all users (ProgramMenuFolder is the common
+         Start menu in a per-machine install). cmd.exe runs the launcher, so
+         no new program ships for it. A shortcut's component needs a registry
+         key path under HKCU (ICE43), as in WiX's own Start menu example. -->
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenuEntry" Guid="7E70ACEF-4B9A-47D7-B67C-22FC6C46F312">
+        <Shortcut Id="LookPaStart"
+                  Name="LookPa"
+                  Description="Start the LookPa brain and give it tasks"
+                  Target="[INSTALLFOLDER]lookpa.cmd"
+                  WorkingDirectory="INSTALLFOLDER" />
+        <RegistryValue Root="HKCU" Key="Software\LookPa" Name="StartMenuEntry" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="LookPa" Level="1">
+      <ComponentGroupRef Id="Staged" />
+      <ComponentRef Id="PathEntry" />
+      <ComponentRef Id="StartMenuEntry" />
+    </Feature>
+
+    <!-- License, progress and a last page. The last page names the folder,
+         set at run time so [INSTALLFOLDER] is the real one. -->
+    <ui:WixUI Id="WixUI_Minimal" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+    <SetProperty Id="WIXUI_EXITDIALOGOPTIONALTEXT"
+                 Value="LookPa is installed in [INSTALLFOLDER]. Start it from the Start menu: LookPa."
+                 After="CostFinalize"
+                 Sequence="ui" />
+  </Package>
+</Wix>

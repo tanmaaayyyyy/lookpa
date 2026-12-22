@@ -477,83 +477,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3e44f110d1777dc6559a51e7d45083945ded4f1bf3305494350f693b6d20b9c8"
 
 [[package]]
-name = "freefall-client-core"
-version = "0.3.0"
-dependencies = [
- "freefall-protocol",
- "getrandom",
- "serde",
- "serde_json",
- "tungstenite",
-]
-
-[[package]]
-name = "freefall-gate"
-version = "0.3.0"
-dependencies = [
- "fancy-regex",
- "freefall-lines",
- "freefall-pycompat",
- "regex",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "freefall-lines"
-version = "0.3.0"
-dependencies = [
- "freefall-pycompat",
- "serde_json",
-]
-
-[[package]]
-name = "freefall-linux"
-version = "0.3.0"
-dependencies = [
- "freefall-client-core",
- "jpeg-encoder",
- "pipewire",
- "serde",
- "serde_json",
- "x11rb",
- "zbus",
-]
-
-[[package]]
-name = "freefall-protocol"
-version = "0.3.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "freefall-pycompat"
-version = "0.3.0"
-dependencies = [
- "fancy-regex",
-]
-
-[[package]]
-name = "freefall-tray"
-version = "0.3.0"
-dependencies = [
- "freefall-client-core",
- "serde",
- "serde_json",
- "windows",
-]
-
-[[package]]
-name = "freefall-windows"
-version = "0.3.0"
-dependencies = [
- "freefall-client-core",
- "windows",
-]
-
-[[package]]
 name = "futures-core"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -770,6 +693,83 @@ name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
+
+[[package]]
+name = "lookpa-client-core"
+version = "0.3.0"
+dependencies = [
+ "getrandom",
+ "lookpa-protocol",
+ "serde",
+ "serde_json",
+ "tungstenite",
+]
+
+[[package]]
+name = "lookpa-gate"
+version = "0.3.0"
+dependencies = [
+ "fancy-regex",
+ "lookpa-lines",
+ "lookpa-pycompat",
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "lookpa-lines"
+version = "0.3.0"
+dependencies = [
+ "lookpa-pycompat",
+ "serde_json",
+]
+
+[[package]]
+name = "lookpa-linux"
+version = "0.3.0"
+dependencies = [
+ "jpeg-encoder",
+ "lookpa-client-core",
+ "pipewire",
+ "serde",
+ "serde_json",
+ "x11rb",
+ "zbus",
+]
+
+[[package]]
+name = "lookpa-protocol"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "lookpa-pycompat"
+version = "0.3.0"
+dependencies = [
+ "fancy-regex",
+]
+
+[[package]]
+name = "lookpa-tray"
+version = "0.3.0"
+dependencies = [
+ "lookpa-client-core",
+ "serde",
+ "serde_json",
+ "windows",
+]
+
+[[package]]
+name = "lookpa-windows"
+version = "0.3.0"
+dependencies = [
+ "lookpa-client-core",
+ "windows",
+]
 
 [[package]]
 name = "memchr"

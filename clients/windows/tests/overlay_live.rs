@@ -5,19 +5,19 @@
 //! It never captures the screen (the overlay keeps its last picture in
 //! memory) and it only clicks on its own Stop button.
 //!
-//! Runs only with FREEFALL_OVERLAY_LIVE=1, after 2 minutes without user input.
+//! Runs only with LOOKPA_OVERLAY_LIVE=1, after 2 minutes without user input.
 #![cfg(windows)]
 
 use std::time::Duration;
 
-use freefall_client_core::draw::{BLUE, Drawing, Op, Overlay, Rect, Shape};
-use freefall_client_core::fakes;
-use freefall_client_core::protocol::Mode;
-use freefall_client_core::safety::UserEventKind;
-use freefall_client_core::transport::{Transport, mem_pair};
-use freefall_client_core::{Client, ClientConfig};
-use freefall_windows::win;
-use freefall_windows::win::ink::{self, Ink};
+use lookpa_client_core::draw::{BLUE, Drawing, Op, Overlay, Rect, Shape};
+use lookpa_client_core::fakes;
+use lookpa_client_core::protocol::Mode;
+use lookpa_client_core::safety::UserEventKind;
+use lookpa_client_core::transport::{Transport, mem_pair};
+use lookpa_client_core::{Client, ClientConfig};
+use lookpa_windows::win;
+use lookpa_windows::win::ink::{self, Ink};
 use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::Media::timeGetTime;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -82,8 +82,8 @@ fn click_at(x: i32, y: i32) {
 
 #[test]
 fn drawings_land_on_the_target_window_and_the_stop_button_ignores_injected_clicks() {
-    if std::env::var("FREEFALL_OVERLAY_LIVE").as_deref() != Ok("1") {
-        eprintln!("skipped: set FREEFALL_OVERLAY_LIVE=1");
+    if std::env::var("LOOKPA_OVERLAY_LIVE").as_deref() != Ok("1") {
+        eprintln!("skipped: set LOOKPA_OVERLAY_LIVE=1");
         return;
     }
     let idle = idle_seconds();
@@ -99,7 +99,7 @@ fn drawings_land_on_the_target_window_and_the_stop_button_ignores_injected_click
         CreateWindowExW(
             Default::default(),
             w!("STATIC"),
-            w!("Freefall overlay test target"),
+            w!("LookPa overlay test target"),
             WS_POPUP | WS_VISIBLE | WS_BORDER,
             tx,
             ty,
@@ -165,7 +165,7 @@ fn drawings_land_on_the_target_window_and_the_stop_button_ignores_injected_click
     }
 
     let (client_end, mut brain) = mem_pair();
-    let mut cfg = ClientConfig::new("freefall-live/0.1");
+    let mut cfg = ClientConfig::new("lookpa-live/0.1");
     cfg.mode = Mode::Guide;
     say(&mut brain, "session.created", r#"{"session":"s_1","brain":"scripted"}"#);
     let mut c = Client::new(cfg, client_end, fakes::backends(None).0);
@@ -209,7 +209,7 @@ fn drawings_land_on_the_target_window_and_the_stop_button_ignores_injected_click
     // 2. The overlay window: shown, click-through, never active, and focus did not move.
     // SAFETY: plain queries on windows of this process.
     unsafe {
-        let ink_win = FindWindowW(w!("FreefallInk"), None).unwrap();
+        let ink_win = FindWindowW(w!("LookPaInk"), None).unwrap();
         assert!(IsWindowVisible(ink_win).as_bool());
         let ex = GetWindowLongPtrW(ink_win, GWL_EXSTYLE) as u32;
         assert!(ex & WS_EX_TRANSPARENT.0 != 0 && ex & WS_EX_NOACTIVATE.0 != 0, "{ex:x}");

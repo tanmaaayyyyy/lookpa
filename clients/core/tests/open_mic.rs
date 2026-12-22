@@ -6,14 +6,14 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::Duration;
 
-use freefall_client_core::fakes::{self, FakeAsker, FakeMicrophone, FakeSpeaker};
-use freefall_client_core::live::{LiveConfig, run_live};
-use freefall_client_core::media::{self, MediaKind};
-use freefall_client_core::openmic::{Doing, MicState, OpenMicIo, OpenMicState, run_hands_free};
-use freefall_client_core::protocol::{encode, ev};
-use freefall_client_core::safety::{UserEvent, UserEventKind};
-use freefall_client_core::session::{Client, ClientConfig};
-use freefall_client_core::transport::{Incoming, MemTransport, Transport, mem_pair};
+use lookpa_client_core::fakes::{self, FakeAsker, FakeMicrophone, FakeSpeaker};
+use lookpa_client_core::live::{LiveConfig, run_live};
+use lookpa_client_core::media::{self, MediaKind};
+use lookpa_client_core::openmic::{Doing, MicState, OpenMicIo, OpenMicState, run_hands_free};
+use lookpa_client_core::protocol::{encode, ev};
+use lookpa_client_core::safety::{UserEvent, UserEventKind};
+use lookpa_client_core::session::{Client, ClientConfig};
+use lookpa_client_core::transport::{Incoming, MemTransport, Transport, mem_pair};
 use serde_json::{Value, json};
 
 const LONG: Duration = Duration::from_secs(600);
@@ -83,7 +83,7 @@ impl Brain {
 fn rig(live: bool, voice_local: bool) -> Rig {
     let (transport, brain) = mem_pair();
     let (backends, _) = fakes::backends(None);
-    let mut cfg = ClientConfig::new("freefall-windows/test");
+    let mut cfg = ClientConfig::new("lookpa-windows/test");
     cfg.live = live;
     let mut c = Client::new(cfg, transport, backends);
     let mut brain = Brain {

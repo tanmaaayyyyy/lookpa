@@ -15,7 +15,7 @@ import pytest
 ISSUE = "issue #63"
 
 CODEX_STUB = (
-    "runs tests/codex_stub.py as the Codex CLI through a shebang, but on Windows Freefall only "
+    "runs tests/codex_stub.py as the Codex CLI through a shebang, but on Windows LookPa only "
     "starts a native codex.exe"
 )
 POSIX_TRUST = (
@@ -91,28 +91,28 @@ def _no_real_speech_models(tmp_path_factory: pytest.TempPathFactory, monkeypatch
     """Push to talk falls back to a speech model downloaded on this computer:
     tests never see the real models folder, or a developer's downloaded model
     would answer where the test expects an error. Tests that need one set
-    FREEFALL_MODELS_DIR themselves."""
-    monkeypatch.setenv("FREEFALL_MODELS_DIR", str(tmp_path_factory.mktemp("speech-models")))
+    LOOKPA_MODELS_DIR themselves."""
+    monkeypatch.setenv("LOOKPA_MODELS_DIR", str(tmp_path_factory.mktemp("speech-models")))
 
 
 @pytest.fixture(autouse=True)
 def _acting_lock_per_test(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch):
     """A live brain takes the acting lock (safety/acting.py): each test gets
     its own, never the one in the real home folder."""
-    from freefall.safety import acting
+    from lookpa.safety import acting
 
     path = tmp_path_factory.mktemp("acting") / acting.FILE_NAME
     monkeypatch.setattr(acting, "lock_path", lambda: path)
 
 
 @pytest.fixture(autouse=True)
-def _no_installed_freefall_app(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch):
-    """`freefall doctor` looks for Freefall.app and its readiness.json: each test
+def _no_installed_lookpa_app(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch):
+    """`lookpa doctor` looks for LookPa.app and its readiness.json: each test
     sees an empty home and no /Applications copy, never this computer's."""
-    from freefall import app_status
+    from lookpa import app_status
 
     home = tmp_path_factory.mktemp("app-home")
-    monkeypatch.setattr(app_status, "APP_PLACES", (home / "Applications/Freefall.app",))
+    monkeypatch.setattr(app_status, "APP_PLACES", (home / "Applications/LookPa.app",))
     real_check = app_status.check
     monkeypatch.setattr(app_status, "check", lambda home_=None, now=None: real_check(home_ or home, now))
 
@@ -121,8 +121,8 @@ def _no_installed_freefall_app(tmp_path_factory: pytest.TempPathFactory, monkeyp
 def _tests_do_not_depend_on_the_host(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch):
     import brain_host
 
-    from freefall.safety import gate
-    from freefall.safety.gate import SafetyGate
+    from lookpa.safety import gate
+    from lookpa.safety.gate import SafetyGate
 
     gate_test = request.node.nodeid.replace("\\", "/").startswith(GATE_TESTS)
     if gate_test:

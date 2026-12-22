@@ -11,12 +11,12 @@ from brain_host import as_brain_host
 from test_gate_bypasses import FIELD, run
 from test_hold_bypass_probes import gate, in_order, wire_check
 
-from freefall.commands import parse_line
-from freefall.config import Config
-from freefall.decide.fake import FakeDecider
-from freefall.safety.gate import SafetyGate
-from freefall.server.dispatch import WireGate
-from freefall.server.session import Session
+from lookpa.commands import parse_line
+from lookpa.config import Config
+from lookpa.decide.fake import FakeDecider
+from lookpa.safety.gate import SafetyGate
+from lookpa.server.dispatch import WireGate
+from lookpa.server.session import Session
 
 MUST_CONFIRM = [
     ("macos", "cmd+q"),

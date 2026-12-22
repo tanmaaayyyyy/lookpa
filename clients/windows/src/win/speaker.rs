@@ -8,9 +8,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use freefall_client_core::live::Speaker;
-use freefall_client_core::vad::rms_db;
-use freefall_client_core::voice::SAMPLE_RATE;
+use lookpa_client_core::live::Speaker;
+use lookpa_client_core::vad::rms_db;
+use lookpa_client_core::voice::SAMPLE_RATE;
 use windows::Win32::Media::Audio::{
     AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
     IAudioClient, IAudioRenderClient, IMMDeviceEnumerator, MMDeviceEnumerator, WAVE_FORMAT_PCM, WAVEFORMATEX, eConsole,
@@ -46,7 +46,7 @@ impl WinSpeaker {
         let stop = Arc::<AtomicBool>::default();
         let (s, f) = (shared.clone(), stop.clone());
         std::thread::Builder::new()
-            .name("freefall-speaker".into())
+            .name("lookpa-speaker".into())
             .spawn(move || {
                 if let Err(e) = super::init() {
                     eprintln!("speaker: {e}");

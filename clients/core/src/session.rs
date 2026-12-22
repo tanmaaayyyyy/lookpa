@@ -24,7 +24,7 @@ use crate::transport::{Incoming, Transport};
 
 #[derive(Debug, Clone)]
 pub struct ClientConfig {
-    /// `client` in session.create, e.g. "freefall-windows/0.2".
+    /// `client` in session.create, e.g. "lookpa-windows/0.2".
     pub client_name: String,
     pub mode: Mode,
     pub scope: CaptureScope,
@@ -58,16 +58,16 @@ impl ClientConfig {
 
 /// `start` with an owner token, when the brain did not prove it holds it.
 pub const NOT_OURS: &str = "brain not verified: the program at the brain's address did not prove it is the brain \
-     this launch started, so nothing was sent. Another program may hold the port; close Freefall and start it again";
+     this launch started, so nothing was sent. Another program may hold the port; close LookPa and start it again";
 
 /// The brain's close reason when it serves only the app that started it
 /// (in the brain's server/__init__.py).
 const OWNER_ONLY_REASON: &str = "serves only the app that started it";
 
-/// Said instead of a bare close when another Freefall's brain holds the port.
-pub const ANOTHER_FREEFALL: &str = "another Freefall is running, and its brain serves only the Freefall that started it, \
-     so this run sent nothing. Close that Freefall first (on Windows, the \"Freefall brain\" window on the taskbar), \
-     then start Freefall again";
+/// Said instead of a bare close when another LookPa's brain holds the port.
+pub const ANOTHER_LOOKPA: &str = "another LookPa is running, and its brain serves only the LookPa that started it, \
+     so this run sent nothing. Close that LookPa first (on Windows, the \"LookPa brain\" window on the taskbar), \
+     then start LookPa again";
 
 fn closed(reason: Option<String>) -> String {
     match reason {
@@ -76,11 +76,11 @@ fn closed(reason: Option<String>) -> String {
     }
 }
 
-/// A session refused because another Freefall started the brain gets the
+/// A session refused because another LookPa started the brain gets the
 /// plain words; any other error stays as it is.
-fn another_freefall(error: String) -> String {
+fn another_lookpa(error: String) -> String {
     if error.contains(OWNER_ONLY_REASON) {
-        ANOTHER_FREEFALL.into()
+        ANOTHER_LOOKPA.into()
     } else {
         error
     }
@@ -321,7 +321,7 @@ impl<T: Transport> Client<T> {
         let deadline = Instant::now() + timeout;
         let Some(expected) = expected else {
             while Instant::now() < deadline {
-                let event = self.pump(deadline - Instant::now()).map_err(another_freefall)?;
+                let event = self.pump(deadline - Instant::now()).map_err(another_lookpa)?;
                 if let Some(BrainEvent::SessionCreated(c)) = event {
                     return Ok(c);
                 }
@@ -339,7 +339,7 @@ impl<T: Transport> Client<T> {
                 Ok(Some(Incoming::Text(t))) => t,
                 Ok(Some(Incoming::Closed)) => {
                     let why = closed(self.t.close_reason());
-                    return Err(another_freefall(format!("{NOT_OURS} ({why})")));
+                    return Err(another_lookpa(format!("{NOT_OURS} ({why})")));
                 }
                 Err(e) => return Err(format!("{NOT_OURS} ({e})")),
             };

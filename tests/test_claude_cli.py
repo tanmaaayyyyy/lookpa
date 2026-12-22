@@ -9,9 +9,9 @@ import time
 
 import pytest
 
-from freefall.providers import claude_cli, get_provider
-from freefall.providers.base import ProviderError
-from freefall.types import Frame, Message
+from lookpa.providers import claude_cli, get_provider
+from lookpa.providers.base import ProviderError
+from lookpa.types import Frame, Message
 
 
 def frame():
@@ -135,7 +135,7 @@ def test_errors_name_the_problem(tmp_path, monkeypatch, mode, text):
 
 
 def test_explain_tells_signed_out_from_limit_from_other():
-    assert "freefall claude-login" in claude_cli.explain("OAuth session expired")
+    assert "lookpa claude-login" in claude_cli.explain("OAuth session expired")
     assert "usage limit" in claude_cli.explain("You've hit your limit - resets 3pm")
     assert claude_cli.explain("weird").startswith("Claude Code: weird")
 
@@ -214,7 +214,7 @@ def test_the_child_environment_has_no_api_keys(monkeypatch):
 
 
 def test_login_opens_the_official_sign_in_and_never_carries_keys(monkeypatch):
-    from freefall import accounts
+    from lookpa import accounts
 
     seen = {}
 
@@ -239,7 +239,7 @@ def test_login_opens_the_official_sign_in_and_never_carries_keys(monkeypatch):
     [(["missing"], 1), (["signed-in"], 0), (["signed-out", "signed-in"], 0), (["signed-out", "signed-out"], 1)],
 )
 def test_claude_login_command(monkeypatch, capsys, states, code):
-    from freefall import accounts, cli
+    from lookpa import accounts, cli
 
     seq = iter(states)
     ran = []

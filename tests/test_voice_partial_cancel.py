@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from freefall.audio import FakeSTT, VoicePipeline
-from freefall.decide.base import Answer
+from lookpa.audio import FakeSTT, VoicePipeline
+from lookpa.decide.base import Answer
 
 RATE = 16_000
 SPEECH = b"\x40\x1f" * 1440

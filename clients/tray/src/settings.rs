@@ -114,13 +114,13 @@ impl Settings {
     }
 }
 
-/// The tray's home: `FREEFALL_HOME`, else `%LOCALAPPDATA%\Freefall` (the same
+/// The tray's home: `LOOKPA_HOME`, else `%LOCALAPPDATA%\LookPa` (the same
 /// place the Drive consent marker lives).
 pub fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("FREEFALL_HOME")
+    std::env::var_os("LOOKPA_HOME")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("Freefall")))
-        .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".freefall")))
+        .or_else(|| std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("LookPa")))
+        .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".lookpa")))
 }
 
 pub fn settings_path(home: &Path) -> PathBuf {
@@ -162,7 +162,7 @@ mod tests {
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("freefall-tray-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lookpa-tray-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }
@@ -242,6 +242,6 @@ mod tests {
             assert!(crate::hotkey::parse(key).is_ok(), "{key}");
         }
         assert!(valid_planner("claude-cli:sonnet") && !valid_planner("-x") && !valid_planner("a b"));
-        assert!(valid_app("notepad") && valid_app("freefall-fixture") && !valid_app("a b") && !valid_app(""));
+        assert!(valid_app("notepad") && valid_app("lookpa-fixture") && !valid_app("a b") && !valid_app(""));
     }
 }

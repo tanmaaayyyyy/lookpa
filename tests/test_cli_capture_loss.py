@@ -7,14 +7,14 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from freefall import cli, providers
-from freefall.act import backend
-from freefall.act.quartz import DryRunBackend
-from freefall.capture import backends, displays
-from freefall.config import Config
-from freefall.providers.fake import FakeProvider
-from freefall.telemetry import read_run
-from freefall.types import DisplayGeometry
+from lookpa import cli, providers
+from lookpa.act import backend
+from lookpa.act.quartz import DryRunBackend
+from lookpa.capture import backends, displays
+from lookpa.config import Config
+from lookpa.providers.fake import FakeProvider
+from lookpa.telemetry import read_run
+from lookpa.types import DisplayGeometry
 
 
 @pytest.mark.parametrize("when", ["startup", "between turns", "during turn"])

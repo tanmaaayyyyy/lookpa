@@ -1,19 +1,19 @@
 //! The real audio devices, the badge and the mute watch for one second each.
-//! Runs only with FREEFALL_WINDOWS_E2E=1. The microphone's samples are
+//! Runs only with LOOKPA_WINDOWS_E2E=1. The microphone's samples are
 //! counted and dropped, never kept or sent; the speaker plays a tone far below
 //! hearing.
 #![cfg(windows)]
 
 use std::time::{Duration, Instant};
 
-use freefall_client_core::live::Speaker;
-use freefall_client_core::openmic::{Doing, MicState, OpenMicState};
-use freefall_client_core::voice::Microphone;
-use freefall_windows::{talk, win};
+use lookpa_client_core::live::Speaker;
+use lookpa_client_core::openmic::{Doing, MicState, OpenMicState};
+use lookpa_client_core::voice::Microphone;
+use lookpa_windows::{talk, win};
 
 #[test]
 fn the_devices_open_and_close() {
-    if std::env::var("FREEFALL_WINDOWS_E2E").as_deref() != Ok("1") {
+    if std::env::var("LOOKPA_WINDOWS_E2E").as_deref() != Ok("1") {
         return;
     }
     win::init().unwrap();

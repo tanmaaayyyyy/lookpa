@@ -7,10 +7,10 @@ plain ValueError and only ConfigError is reported as `error: ...`.
 
 import pytest
 
-from freefall.cli import main
-from freefall.config import ConfigError
-from freefall.decide import get_decider
-from freefall.providers import get_provider
+from lookpa.cli import main
+from lookpa.config import ConfigError
+from lookpa.decide import get_decider
+from lookpa.providers import get_provider
 
 
 @pytest.mark.parametrize("spec", ["nonsense", ":", ":gpt", "open router:gpt"])
@@ -35,7 +35,7 @@ def test_a_usable_spec_still_builds():
 
 
 def test_the_run_command_reports_a_bad_provider_without_a_traceback(tmp_path, capsys, monkeypatch):
-    monkeypatch.setenv("FREEFALL_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("LOOKPA_DATA_DIR", str(tmp_path / "data"))
     rc = main(["run", "--text", "hi", "--provider", "openrouter:"])
     err = capsys.readouterr().err
     assert rc == 2

@@ -2,8 +2,8 @@
 
 import pytest
 
-from freefall.config import split_spec
-from freefall.server.session import WARM_VENDORS
+from lookpa.config import split_spec
+from lookpa.server.session import WARM_VENDORS
 
 
 @pytest.mark.parametrize("spec", ["chatgpt:gpt-x", "codex", "claude-cli:sonnet", "claude-code:haiku"])

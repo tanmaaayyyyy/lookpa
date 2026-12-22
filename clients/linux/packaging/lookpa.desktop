@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=LookPa
+Comment=Open-source computer-use agent: full screen by default, Private mode for one app
+Exec=lookpa
+Icon=lookpa
+Terminal=true
+Categories=Utility;

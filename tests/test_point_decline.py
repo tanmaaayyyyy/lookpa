@@ -10,10 +10,10 @@ import asyncio
 
 import pytest
 
-from freefall.act.executor import ExecResult
-from freefall.config import Config
-from freefall.decide import get_decider
-from freefall.point.dexter import PointResult
+from lookpa.act.executor import ExecResult
+from lookpa.config import Config
+from lookpa.decide import get_decider
+from lookpa.point.dexter import PointResult
 
 from test_brain import make
 

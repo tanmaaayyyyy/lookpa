@@ -1,7 +1,7 @@
-//! Freefall client for Windows.
+//! LookPa client for Windows.
 //!
 //! The session, protocol, safety and privacy rules come from
-//! `freefall-client-core`. This crate adds the Windows backends:
+//! `lookpa-client-core`. This crate adds the Windows backends:
 //!
 //! - capture: Windows.Graphics.Capture. Full screen (the default): one
 //!   monitor item. Private mode (opt-in): one item per top-level window of
@@ -40,13 +40,13 @@ pub mod winlist;
 #[cfg(windows)]
 pub mod win;
 
-use freefall_client_core::consent::{Consent, Gate};
-use freefall_client_core::fakes;
-use freefall_client_core::live;
-use freefall_client_core::runner::{self, Args, FAKE_TARGET, OpenMic, RunHooks};
+use lookpa_client_core::consent::{Consent, Gate};
+use lookpa_client_core::fakes;
+use lookpa_client_core::live;
+use lookpa_client_core::runner::{self, Args, FAKE_TARGET, OpenMic, RunHooks};
 
 pub const CLIENT_NAME: &str = concat!(
-    "freefall-windows/",
+    "lookpa-windows/",
     env!("CARGO_PKG_VERSION_MAJOR"),
     ".",
     env!("CARGO_PKG_VERSION_MINOR")
@@ -62,13 +62,13 @@ pub fn disclosure(a: &Args) -> String {
         let key = talk::parse(a.talk_key.as_deref()).map(|k| k.name).unwrap_or_default();
         format!(
             " While you hold {key}, and only then, the microphone records and your voice goes to the brain too; \
-             the brain turns it into text with its speech-to-text setting (`freefall serve --stt`), \
+             the brain turns it into text with its speech-to-text setting (`lookpa serve --stt`), \
              on this PC or at a cloud service."
         )
     } else {
         open_mic_disclosure(a)
     };
-    let voice = if a.mode == freefall_client_core::protocol::Mode::Drive || a.open_mic.is_some() {
+    let voice = if a.mode == lookpa_client_core::protocol::Mode::Drive || a.open_mic.is_some() {
         let key = talk::parse(a.talk_key.as_deref()).map(|k| k.name).unwrap_or_default();
         format!(
             "{voice} It asks before risky steps: press {key} for yes or Esc for no. \
@@ -78,9 +78,9 @@ pub fn disclosure(a: &Args) -> String {
         voice
     };
     format!(
-        "Freefall is sharing {what} with the brain at {} until this run ends.{voice} \
+        "LookPa is sharing {what} with the brain at {} until this run ends.{voice} \
          Windows draws a yellow border around what is shared. Press Esc twice to stop everything. \
-         Esc twice may not reach Freefall while a window running as administrator has focus; \
+         Esc twice may not reach LookPa while a window running as administrator has focus; \
          click another window first, or close this terminal to stop.",
         a.brain
     )
@@ -149,11 +149,11 @@ pub fn main() -> i32 {
     } else {
         // The one-time screens for Drive mode and an open microphone come
         // first; the recipients are asked before the first frame (Gate).
-        if a.mode == freefall_client_core::protocol::Mode::Drive || a.open_mic.is_some() {
+        if a.mode == lookpa_client_core::protocol::Mode::Drive || a.open_mic.is_some() {
             eprintln!("{}", disclosure(&a));
         }
-        if a.mode == freefall_client_core::protocol::Mode::Drive {
-            if let Err(e) = freefall_client_core::consent::ensure_console() {
+        if a.mode == lookpa_client_core::protocol::Mode::Drive {
+            if let Err(e) = lookpa_client_core::consent::ensure_console() {
                 eprintln!("{e}");
                 return 2;
             }
@@ -212,7 +212,7 @@ fn run_real(a: &Args, print: impl FnMut(String)) -> Result<(), String> {
 /// The tray sets this on the client it starts: it has no console input, so the
 /// recipients question is a dialog there. Anything else without a terminal is
 /// still refused (never an implied yes).
-pub const CONSENT_DIALOG_ENV: &str = "FREEFALL_CONSENT_DIALOG";
+pub const CONSENT_DIALOG_ENV: &str = "LOOKPA_CONSENT_DIALOG";
 
 #[cfg(windows)]
 fn recipients_gate(yes: bool) -> Gate {
@@ -220,13 +220,13 @@ fn recipients_gate(yes: bool) -> Gate {
         return Gate::terminal(yes);
     }
     Gate::new(
-        freefall_client_core::consent::default_path(),
+        lookpa_client_core::consent::default_path(),
         yes,
         Box::new(|question| {
             // The tray waits for as long as the dialog is open.
             println!("consent: waiting for your answer");
             let text = question.split(" Press Enter").next().unwrap_or(question);
-            Some(if win::dialog::ask_yes("Freefall", &format!("{text}\n\nAllow this?")) {
+            Some(if win::dialog::ask_yes("LookPa", &format!("{text}\n\nAllow this?")) {
                 "yes".into()
             } else {
                 "no".into()
@@ -252,21 +252,21 @@ fn real(a: &Args, owner_token: Option<String>, output: impl FnMut(String)) -> Re
 
     win::init()?;
     let target = a.private.as_deref().map(win::find_target).transpose()?;
-    let backends = win::backends(target, a.mode == freefall_client_core::protocol::Mode::Background)?;
+    let backends = win::backends(target, a.mode == lookpa_client_core::protocol::Mode::Background)?;
     // Drive: the agent can type into this console, so a typed y would approve
     // its own step. Questions are answered with a physical key instead (the
     // hook ignores keys the agent sends), also without --voice.
-    let drive = a.mode == freefall_client_core::protocol::Mode::Drive;
+    let drive = a.mode == lookpa_client_core::protocol::Mode::Drive;
     let open_mic = a.open_mic.is_some();
     let key = (a.voice || drive || open_mic)
         .then(|| talk::parse(a.talk_key.as_deref()))
         .transpose()?;
     let monitor = Rc::new(win::monitor::Monitor::start_with_talk(key.as_ref().map(|k| k.vk))?);
     // Esc presses and Stop clicks a voice confirmation saw: Esc still counts toward Esc twice, Stop stops.
-    let replay: Rc<RefCell<Vec<freefall_client_core::safety::UserEvent>>> = Rc::default();
+    let replay: Rc<RefCell<Vec<lookpa_client_core::safety::UserEvent>>> = Rc::default();
     let badge = key.as_ref().map(|k| Rc::new(win::overlay::Badge::start(&k.name)));
     let question: Rc<RefCell<talk::Question>> = Rc::default();
-    let mut asker: Option<Box<dyn freefall_client_core::safety::Asker>> = None;
+    let mut asker: Option<Box<dyn lookpa_client_core::safety::Asker>> = None;
     let confirm = match (&key, &badge) {
         (Some(k), Some(b)) if open_mic => {
             monitor.watch_mute();
@@ -284,7 +284,7 @@ fn real(a: &Args, owner_token: Option<String>, output: impl FnMut(String)) -> Re
     let events = monitor.clone();
     // The drawing overlay and Stop button. If it cannot start the client says
     // so and does not advertise `draw`, so the brain never sends it a drawing.
-    let overlay: Option<Box<dyn freefall_client_core::draw::Overlay>> = match win::ink::Ink::start() {
+    let overlay: Option<Box<dyn lookpa_client_core::draw::Overlay>> = match win::ink::Ink::start() {
         Ok(ink) => Some(Box::new(ink)),
         Err(e) => {
             eprintln!("drawing overlay unavailable: {e}");
@@ -317,7 +317,7 @@ fn real(a: &Args, owner_token: Option<String>, output: impl FnMut(String)) -> Re
                 Some(OpenMic::Live(cfg)) if cfg.speak => Some(Box::new(win::speaker::WinSpeaker::start()?)),
                 _ => None,
             };
-            let io = freefall_client_core::openmic::OpenMicIo {
+            let io = lookpa_client_core::openmic::OpenMicIo {
                 mic: Box::new(win::mic::WinMic::default()),
                 mute_presses: Box::new(move || monitor.mute_presses()),
                 mute_key: talk::MUTE_KEY_NAME.into(),
@@ -328,7 +328,7 @@ fn real(a: &Args, owner_token: Option<String>, output: impl FnMut(String)) -> Re
         }
         (Some(key), Some(badge)) if a.voice => {
             let heard_badge = badge.clone();
-            let io = freefall_client_core::voice::VoiceIo {
+            let io = lookpa_client_core::voice::VoiceIo {
                 talk: Box::new(move || monitor.drain_talk()),
                 mic: Box::new(win::mic::WinMic::default()),
                 key_name: key.name,
@@ -352,14 +352,14 @@ struct KeyAsker {
 }
 
 #[cfg(windows)]
-impl freefall_client_core::safety::Asker for KeyAsker {
+impl lookpa_client_core::safety::Asker for KeyAsker {
     fn open(&mut self, summary: &str, wait: std::time::Duration) {
         // Say where the keys would go: the planner may have the wrong window in front.
         let front = win::probe::foreground_label();
         let short: String = front.chars().take(18).collect();
         println!(
             "{}",
-            freefall_client_core::ask::question(
+            lookpa_client_core::ask::question(
                 &format!("{summary} [in front: {front}]"),
                 wait,
                 &format!("press {} for yes, Esc for no", self.key_name)
@@ -385,12 +385,12 @@ impl freefall_client_core::safety::Asker for KeyAsker {
 #[cfg(windows)]
 fn key_confirm(
     monitor: std::rc::Rc<win::monitor::Monitor>,
-    replay: std::rc::Rc<std::cell::RefCell<Vec<freefall_client_core::safety::UserEvent>>>,
+    replay: std::rc::Rc<std::cell::RefCell<Vec<lookpa_client_core::safety::UserEvent>>>,
     badge: std::rc::Rc<win::overlay::Badge>,
     key_name: String,
-) -> freefall_client_core::safety::Confirmer {
-    use freefall_client_core::safety::UserEventKind;
-    use freefall_client_core::voice::{TalkEdge, VoiceState};
+) -> lookpa_client_core::safety::Confirmer {
+    use lookpa_client_core::safety::UserEventKind;
+    use lookpa_client_core::voice::{TalkEdge, VoiceState};
     use std::time::{Duration, Instant};
 
     const POLL: Duration = Duration::from_millis(30);
@@ -401,7 +401,7 @@ fn key_confirm(
         let summary = &format!("{summary} [in front: {front}]");
         println!(
             "{}",
-            freefall_client_core::ask::question(summary, wait, &format!("press {key_name} for yes, Esc for no"))
+            lookpa_client_core::ask::question(summary, wait, &format!("press {key_name} for yes, Esc for no"))
         );
         badge.ask(&talk::ask_label(&badge_text, &key_name));
         let _ = monitor.drain_talk(); // presses from before the question answer nothing
@@ -468,7 +468,7 @@ mod tests {
 
     #[test]
     fn client_name_reports_the_package_release() {
-        let release = CLIENT_NAME.strip_prefix("freefall-windows/").unwrap();
+        let release = CLIENT_NAME.strip_prefix("lookpa-windows/").unwrap();
         assert!(release.split('.').eq(env!("CARGO_PKG_VERSION").split('.').take(2)));
     }
 
@@ -523,7 +523,7 @@ mod tests {
         let refused = "cannot reach the brain: connection refused (os error 10061)".to_string();
         let explained = explain(refused.clone());
         assert!(explained.starts_with(&refused));
-        assert!(explained.contains("freefall-brain.cmd"), "{explained}");
+        assert!(explained.contains("lookpa-brain.cmd"), "{explained}");
         assert!(explained.contains("--port"), "{explained}");
         let other = "handshake failed: bad response".to_string();
         assert_eq!(explain(other.clone()), other);

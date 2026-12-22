@@ -3,7 +3,7 @@
 //! shows with per-pixel alpha. Text comes from a [`Fonts`] (GDI on Windows,
 //! a stand-in in tests), so everything here runs and is tested on any OS.
 
-use freefall_client_core::draw::{Drawing, Pt, Rect, Shape};
+use lookpa_client_core::draw::{Drawing, Pt, Rect, Shape};
 
 /// Coverage of text, one byte per pixel (0 = none).
 pub struct Mask {
@@ -314,7 +314,7 @@ pub fn render(canvas: &mut Canvas, origin: Pt, items: &[(&Drawing, f64)], fonts:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use freefall_client_core::draw::BLUE;
+    use lookpa_client_core::draw::BLUE;
 
     struct Blocks;
     impl Fonts for Blocks {

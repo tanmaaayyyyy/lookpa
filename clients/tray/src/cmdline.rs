@@ -1,13 +1,13 @@
-//! The command lines the tray starts: `freefall serve ...` and
-//! `freefall-windows --voice ...` (or `--hands-free`, `--live`).
+//! The command lines the tray starts: `lookpa serve ...` and
+//! `lookpa-windows --voice ...` (or `--hands-free`, `--live`).
 //!
 //! Both children are hidden and have no console input, so nothing here may
 //! lead to a console question. The voice client asks on its badge (talk key
 //! yes, Esc no, silence no); the consents are checked here first.
 
 use crate::settings::{Listen, Mode, Settings};
-use freefall_client_core::consent::Consent;
-use freefall_client_core::live;
+use lookpa_client_core::consent::Consent;
+use lookpa_client_core::live;
 use std::fmt;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -53,9 +53,9 @@ pub fn listen_consent(listen: Listen) -> Option<Consent> {
     }
 }
 
-/// Arguments after the Python executable: `-B -m freefall.cli serve ...`.
+/// Arguments after the Python executable: `-B -m lookpa.cli serve ...`.
 pub fn brain_args(s: &Settings) -> Vec<String> {
-    let mut args: Vec<String> = ["-B", "-m", "freefall.cli", "serve", "--host", "127.0.0.1", "--port"]
+    let mut args: Vec<String> = ["-B", "-m", "lookpa.cli", "serve", "--host", "127.0.0.1", "--port"]
         .map(String::from)
         .into();
     args.push(s.port.to_string());
@@ -67,7 +67,7 @@ pub fn brain_args(s: &Settings) -> Vec<String> {
     args
 }
 
-/// Arguments of `freefall-windows`. `drive_consent_accepted` is true only when
+/// Arguments of `lookpa-windows`. `drive_consent_accepted` is true only when
 /// the user has accepted the consent text (in the tray or on a console before);
 /// `listen_consent_accepted` is the same for [`listen_consent`].
 pub fn client_args(
@@ -126,7 +126,7 @@ mod tests {
             planner: String::new(),
             ..Settings::default()
         });
-        assert_eq!(a[..4], ["-B", "-m", "freefall.cli", "serve"]);
+        assert_eq!(a[..4], ["-B", "-m", "lookpa.cli", "serve"]);
         let at = |flag: &str| a.iter().position(|x| x == flag).map(|i| a[i + 1].as_str());
         assert_eq!(at("--host"), Some("127.0.0.1"));
         assert_eq!(at("--port"), Some("8801"));
@@ -214,7 +214,7 @@ mod tests {
             assert_eq!(a[0], flag);
             assert!(!a.iter().any(|x| x == "--voice"));
             assert_eq!(a.iter().any(|x| x == "--live-consent"), listen == Listen::Live);
-            freefall_client_core::runner::parse_args(&a).expect("the client takes this command line");
+            lookpa_client_core::runner::parse_args(&a).expect("the client takes this command line");
         }
         assert!(listen_consent(Listen::PushToTalk).is_none());
         assert_eq!(listen_consent(Listen::Live), Some(Consent::live("Google")));

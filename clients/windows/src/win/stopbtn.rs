@@ -55,7 +55,7 @@ pub fn create() -> windows::core::Result<HWND> {
     // SAFETY: plain Win32 calls; the window belongs to the calling thread.
     unsafe {
         let instance = GetModuleHandleW(None)?;
-        let class = w!("FreefallStopButton");
+        let class = w!("LookPaStopButton");
         let wc = WNDCLASSW {
             lpfnWndProc: Some(wndproc),
             hInstance: instance.into(),
@@ -67,7 +67,7 @@ pub fn create() -> windows::core::Result<HWND> {
         let hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             class,
-            w!("Freefall stop"),
+            w!("LookPa stop"),
             WS_POPUP,
             x,
             TOP,

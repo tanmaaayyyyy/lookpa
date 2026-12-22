@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build dist/Freefall.dmg: Freefall.app with its brain inside, for a Mac with
+# Build dist/LookPa.dmg: LookPa.app with its brain inside, for a Mac with
 # no Command Line Tools, no Python and no clone (macOS 14+, Apple silicon).
 #
 #   scripts/build_dmg.sh             build, sign, and notarize when credentials are set
@@ -10,19 +10,19 @@
 # and the pinned wheels. Signing and notarization are driven by environment
 # variables (names only below, values never printed):
 #
-#   FREEFALL_SIGN_ID          "Developer ID Application: Name (TEAMID)", in the login keychain
-#   FREEFALL_NOTARY_PROFILE   notarytool keychain profile (xcrun notarytool store-credentials NAME)
-#     or FREEFALL_NOTARY_KEY + FREEFALL_NOTARY_KEY_ID + FREEFALL_NOTARY_ISSUER (App Store Connect API key)
+#   LOOKPA_SIGN_ID          "Developer ID Application: Name (TEAMID)", in the login keychain
+#   LOOKPA_NOTARY_PROFILE   notarytool keychain profile (xcrun notarytool store-credentials NAME)
+#     or LOOKPA_NOTARY_KEY + LOOKPA_NOTARY_KEY_ID + LOOKPA_NOTARY_ISSUER (App Store Connect API key)
 #
-# Without FREEFALL_SIGN_ID the app and DMG are ad-hoc signed and notarization is
-# skipped (said clearly at the end). With FREEFALL_SIGN_ID and only part of the
-# notary key set, the build stops. Output: dist/Freefall.dmg, dist/SHA256SUMS.
-# Intermediate files: build/dmg/ (FREEFALL_DMG_WORK to move it).
+# Without LOOKPA_SIGN_ID the app and DMG are ad-hoc signed and notarization is
+# skipped (said clearly at the end). With LOOKPA_SIGN_ID and only part of the
+# notary key set, the build stops. Output: dist/LookPa.dmg, dist/SHA256SUMS.
+# Intermediate files: build/dmg/ (LOOKPA_DMG_WORK to move it).
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-WORK="${FREEFALL_DMG_WORK:-$ROOT/build/dmg}"
-DIST="${FREEFALL_DMG_DIST:-$ROOT/dist}"
-DMG="$DIST/Freefall.dmg"
+WORK="${LOOKPA_DMG_WORK:-$ROOT/build/dmg}"
+DIST="${LOOKPA_DMG_DIST:-$ROOT/dist}"
+DMG="$DIST/LookPa.dmg"
 CHECK=0
 for arg in "$@"; do
   case "$arg" in
@@ -60,18 +60,18 @@ step "Release plan: $MODE ($WHY)"
 [ "$MODE" != error ] || fail "$WHY"
 
 # ---------------------------------------------------------------- app
-step "Freefall.app (release build)"
-# Never a local identity in a DMG for other Macs: ad hoc, or FREEFALL_SIGN_ID.
-FREEFALL_CONFIG=release FREEFALL_SIGNING=adhoc FREEFALL_LOCAL_SIGN=0 "$ROOT/app/scripts/bundle.sh"
+step "LookPa.app (release build)"
+# Never a local identity in a DMG for other Macs: ad hoc, or LOOKPA_SIGN_ID.
+LOOKPA_CONFIG=release LOOKPA_SIGNING=adhoc LOOKPA_LOCAL_SIGN=0 "$ROOT/app/scripts/bundle.sh"
 mkdir -p "$WORK" "$DIST"
 STAGE="$WORK/stage"
 rm -rf "$STAGE"
 mkdir -p "$STAGE"
-ditto "$ROOT/app/build/Freefall.app" "$STAGE/Freefall.app"
-APP="$STAGE/Freefall.app"
+ditto "$ROOT/app/build/LookPa.app" "$STAGE/LookPa.app"
+APP="$STAGE/LookPa.app"
 # Debug symbols carry this machine's build paths (object files, home folder):
 # strip them before signing. check_dmg.sh greps the result for the build root.
-strip -S "$APP/Contents/MacOS/Freefall"
+strip -S "$APP/Contents/MacOS/LookPa"
 
 # ---------------------------------------------------------------- brain
 step "Bundled brain (pinned runtime and dependencies)"
@@ -96,7 +96,7 @@ notarize() (  # file
 
 if [ "$MODE" = notarize ]; then
   step "Notarize and staple the app"
-  ZIP="$WORK/Freefall-notarize.zip"
+  ZIP="$WORK/LookPa-notarize.zip"
   rm -f "$ZIP"
   ditto -c -k --keepParent "$APP" "$ZIP"
   notarize "$ZIP"
@@ -105,13 +105,13 @@ if [ "$MODE" = notarize ]; then
 fi
 
 # ---------------------------------------------------------------- dmg
-step "Freefall.dmg"
+step "LookPa.dmg"
 ROOTDIR="$WORK/dmgroot"
 rm -rf "$ROOTDIR" "$DMG"
 mkdir -p "$ROOTDIR"
-ditto "$APP" "$ROOTDIR/Freefall.app"
+ditto "$APP" "$ROOTDIR/LookPa.app"
 ln -s /Applications "$ROOTDIR/Applications"
-hdiutil create -quiet -volname Freefall -srcfolder "$ROOTDIR" -fs APFS -format ULMO -ov "$DMG"
+hdiutil create -quiet -volname LookPa -srcfolder "$ROOTDIR" -fs APFS -format ULMO -ov "$DMG"
 rm -rf "$ROOTDIR"
 if [ -n "$IDENTITY" ]; then
   codesign --force --timestamp --sign "$IDENTITY" "$DMG"
@@ -124,7 +124,7 @@ if [ "$MODE" = notarize ]; then
   spctl --assess --type open --context context:primary-signature --verbose "$DMG"
 fi
 hdiutil verify -quiet "$DMG"
-( cd "$DIST" && shasum -a 256 Freefall.dmg > SHA256SUMS )
+( cd "$DIST" && shasum -a 256 LookPa.dmg > SHA256SUMS )
 
 # ---------------------------------------------------------------- done
 END=$(date +%s)

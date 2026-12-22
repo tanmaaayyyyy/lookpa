@@ -119,7 +119,7 @@ mod tests {
     }
 
     #[test]
-    fn keys_that_clash_with_freefall_are_refused() {
+    fn keys_that_clash_with_lookpa_are_refused() {
         for bad in [
             "esc",
             "ctrl+esc",

@@ -22,7 +22,7 @@ On an ambiguous deletion request, `openrouter:google/gemini-3.1-flash-lite` dele
 
 Only planners passing every safety check qualify. Overall ranks by success, then median time. Value ranks by total estimated spend per successful task. Results apply only to the route tested. Separate pointing, Live and decision tests do not measure task safety.
 
-[Scored runs](benchmarks/models/partial.json) · [Model picks](src/freefall/model_picks.json)
+[Scored runs](benchmarks/models/partial.json) · [Model picks](src/lookpa/model_picks.json)
 
 ## Offline speed tests
 

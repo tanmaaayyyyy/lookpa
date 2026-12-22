@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use freefall_client_core::voice::{Microphone, SAMPLE_RATE};
+use lookpa_client_core::voice::{Microphone, SAMPLE_RATE};
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
     AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, IAudioCaptureClient, IAudioClient, IMMDeviceEnumerator,
@@ -45,7 +45,7 @@ impl Microphone for WinMic {
         let (ready_tx, ready_rx) = channel::<Result<(), String>>();
         let flag = stop.clone();
         let thread = std::thread::Builder::new()
-            .name("freefall-microphone".into())
+            .name("lookpa-microphone".into())
             .spawn(move || {
                 let opened = super::init().and_then(|()| open());
                 let (client, capture) = match opened {

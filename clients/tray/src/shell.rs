@@ -44,7 +44,7 @@ pub fn kill_on_close_job() -> Result<(), String> {
 pub fn first_instance() -> bool {
     // SAFETY: the mutex handle lives for the whole process.
     unsafe {
-        let r = CreateMutexW(None, true, windows::core::w!("Local\\FreefallTraySingleInstance"));
+        let r = CreateMutexW(None, true, windows::core::w!("Local\\LookPaTraySingleInstance"));
         r.is_ok() && GetLastError() != ERROR_ALREADY_EXISTS
     }
 }
@@ -279,7 +279,7 @@ unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> BOOL {
     TRUE
 }
 
-/// Open top-level app windows, one per program, without Freefall's own and the shell.
+/// Open top-level app windows, one per program, without LookPa's own and the shell.
 pub fn app_windows() -> Vec<AppWindow> {
     let mut all: Vec<AppWindow> = Vec::new();
     // SAFETY: the callback only runs during this call and gets our Vec.
@@ -290,7 +290,7 @@ pub fn app_windows() -> Vec<AppWindow> {
     all.retain(|w| {
         let lower = w.app.to_ascii_lowercase();
         crate::settings::valid_app(&w.app)
-            && !lower.starts_with("freefall")
+            && !lower.starts_with("lookpa")
             && !matches!(lower.as_str(), "explorer" | "textinputhost" | "searchhost")
             && seen.insert(lower)
     });

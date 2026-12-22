@@ -1,6 +1,6 @@
 [package]
-name = "freefall-tray"
-description = "Freefall tray app for Windows: start and stop the brain and the voice client from the notification area"
+name = "lookpa-tray"
+description = "LookPa tray app for Windows: start and stop the brain and the voice client from the notification area"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,15 +8,15 @@ license.workspace = true
 publish.workspace = true
 
 [lib]
-name = "freefall_tray"
+name = "lookpa_tray"
 path = "src/lib.rs"
 
 [[bin]]
-name = "freefall-tray"
+name = "lookpa-tray"
 path = "src/main.rs"
 
 [dependencies]
-freefall-client-core.workspace = true
+lookpa-client-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

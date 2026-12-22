@@ -4,12 +4,12 @@
 
 use std::time::Duration;
 
-use freefall_client_core::draw::{Op, Shape};
-use freefall_client_core::fakes::{self, FakeOverlay};
-use freefall_client_core::protocol::*;
-use freefall_client_core::safety::{UserEvent, UserEventKind};
-use freefall_client_core::transport::{Incoming, MemTransport, Transport, mem_pair};
-use freefall_client_core::{Client, ClientConfig};
+use lookpa_client_core::draw::{Op, Shape};
+use lookpa_client_core::fakes::{self, FakeOverlay};
+use lookpa_client_core::protocol::*;
+use lookpa_client_core::safety::{UserEvent, UserEventKind};
+use lookpa_client_core::transport::{Incoming, MemTransport, Transport, mem_pair};
+use lookpa_client_core::{Client, ClientConfig};
 use serde_json::{Value, json};
 
 const T: Duration = Duration::from_millis(200);
@@ -41,10 +41,10 @@ impl Brain {
 
 fn session(mode: Mode, overlay: Option<FakeOverlay>) -> (Client<MemTransport>, Brain, Value) {
     let (client_end, brain_end) = mem_pair();
-    let mut cfg = ClientConfig::new("freefall-test/0.1");
+    let mut cfg = ClientConfig::new("lookpa-test/0.1");
     cfg.mode = mode;
     let mut brain = Brain(brain_end);
-    brain.say("session.created", json!({"session": "s_1", "brain": "freefall/0.2"}));
+    brain.say("session.created", json!({"session": "s_1", "brain": "lookpa/0.2"}));
     let mut c = Client::new(cfg, client_end, fakes::backends(None).0);
     if let Some(o) = overlay {
         c.set_overlay(Box::new(o));
@@ -175,15 +175,15 @@ fn the_stop_button_stops_at_once_and_wipes_the_overlay() {
     };
     c.set_user_monitor(Box::new(move || vec![stop]));
     let d = c.poll_user().unwrap();
-    assert_eq!(d, freefall_client_core::safety::Decision::KillAll);
+    assert_eq!(d, lookpa_client_core::safety::Decision::KillAll);
     assert!(c.stopped());
     assert_eq!(o.ops.borrow().last(), Some(&Op::Clear));
     assert!(!*o.busy.borrow());
     // The agent's own input never counts as a click on Stop.
     let ours = UserEvent {
-        tag: freefall_client_core::safety::EVENT_TAG,
+        tag: lookpa_client_core::safety::EVENT_TAG,
         ..stop
     };
-    let mut a = freefall_client_core::safety::InputArbiter::new();
-    assert_eq!(a.observe(ours, true), freefall_client_core::safety::Decision::Ignore);
+    let mut a = lookpa_client_core::safety::InputArbiter::new();
+    assert_eq!(a.observe(ours, true), lookpa_client_core::safety::Decision::Ignore);
 }

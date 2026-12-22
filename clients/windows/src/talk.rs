@@ -6,8 +6,8 @@
 //! in Notepad, F1 opens help). Only keys that type nothing and are no common
 //! shortcut part may be chosen; Esc stays the stop key.
 
-use freefall_client_core::safety::{UserEvent, UserEventKind};
-use freefall_client_core::voice::TalkEdge;
+use lookpa_client_core::safety::{UserEvent, UserEventKind};
+use lookpa_client_core::voice::TalkEdge;
 
 use crate::hooks::{WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP};
 use crate::keys::EXTRA_INFO;

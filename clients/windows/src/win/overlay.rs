@@ -10,8 +10,8 @@ use std::cell::RefCell;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use freefall_client_core::openmic::{Doing, OpenMicState};
-use freefall_client_core::voice::VoiceState;
+use lookpa_client_core::openmic::{Doing, OpenMicState};
+use lookpa_client_core::voice::VoiceState;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateSolidBrush, DT_CALCRECT, DT_CENTER, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawTextW, EndPaint,
@@ -78,7 +78,7 @@ impl Badge {
     /// Start the badge thread. A badge that cannot be made is no error:
     /// the console still says everything.
     pub fn start(key_name: &str) -> Badge {
-        let _ = std::thread::Builder::new().name("freefall-badge".into()).spawn(|| {
+        let _ = std::thread::Builder::new().name("lookpa-badge".into()).spawn(|| {
             // SAFETY: the window is created, pumped and destroyed on this thread.
             if let Err(e) = unsafe { run() } {
                 eprintln!("voice badge unavailable: {e}");
@@ -159,7 +159,7 @@ unsafe fn run() -> windows::core::Result<()> {
     // SAFETY (whole body): plain Win32 calls on this thread's own window.
     unsafe {
         let instance = GetModuleHandleW(None)?;
-        let class = w!("FreefallVoiceBadge");
+        let class = w!("LookPaVoiceBadge");
         let wc = WNDCLASSW {
             lpfnWndProc: Some(wndproc),
             hInstance: instance.into(),
@@ -171,7 +171,7 @@ unsafe fn run() -> windows::core::Result<()> {
         let hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT,
             class,
-            w!("Freefall voice"),
+            w!("LookPa voice"),
             WS_POPUP,
             x,
             TOP,

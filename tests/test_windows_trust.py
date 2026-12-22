@@ -13,9 +13,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from freefall.providers import chatgpt
-from freefall.providers import windows_trust as wt
-from freefall.providers.windows_trust import Ace, Security
+from lookpa.providers import chatgpt
+from lookpa.providers import windows_trust as wt
+from lookpa.providers.windows_trust import Ace, Security
 
 _real_path_issue = wt.path_issue  # the windows fixture swaps it for a fake
 
@@ -113,7 +113,7 @@ def test_owner_rights_entry_is_the_trusted_owner():
 
 
 def test_another_users_sid_is_not_this_user():
-    # The same ACL that passes for USER fails for someone else running Freefall.
+    # The same ACL that passes for USER fails for someone else running LookPa.
     assert wt.acl_issue(standard(USER), OTHER_USER) == f"owned by {USER}"
 
 
@@ -311,13 +311,13 @@ def make_exe(path: Path) -> Path:
 
 
 def cli(cli_id: str):
-    from freefall import accounts
+    from lookpa import accounts
 
     return next(c for c in accounts.CLIS if c.id == cli_id)
 
 
 def test_claude_npm_install_means_its_native_exe(tmp_path, windows):
-    from freefall import accounts
+    from lookpa import accounts
 
     home = tmp_path / "home"
     exe = make_claude_npm(home / "AppData" / "Roaming" / "npm")
@@ -327,7 +327,7 @@ def test_claude_npm_install_means_its_native_exe(tmp_path, windows):
 
 
 def test_claude_native_installer_and_agy_install_script_are_found(tmp_path, windows):
-    from freefall import accounts
+    from lookpa import accounts
 
     home = tmp_path / "home"
     claude = make_exe(home / ".local" / "bin" / "claude.exe")
@@ -337,7 +337,7 @@ def test_claude_native_installer_and_agy_install_script_are_found(tmp_path, wind
 
 
 def test_winget_and_path_installs_are_found(tmp_path, windows):
-    from freefall import accounts
+    from lookpa import accounts
 
     home = tmp_path / "home"
     agy = make_exe(home / "AppData" / "Local" / "Microsoft" / "WinGet" / "Links" / "agy.exe")
@@ -350,7 +350,7 @@ def test_shims_and_editor_launchers_are_never_run(tmp_path, windows):
     """Only a native exe counts. A `.cmd` with no known native exe behind it
     (agy has no npm layout; the Antigravity editor ships `antigravity.cmd`) is
     not found, and neither is a bare script name."""
-    from freefall import accounts
+    from lookpa import accounts
 
     folder = tmp_path / "bin"
     folder.mkdir()
@@ -363,7 +363,7 @@ def test_shims_and_editor_launchers_are_never_run(tmp_path, windows):
 
 @pytest.mark.parametrize("which", ["exe", "bin", "package", "prefix"])
 def test_claude_npm_chain_others_can_write_is_refused(tmp_path, windows, which):
-    from freefall import accounts
+    from lookpa import accounts
 
     prefix = tmp_path / "npm"
     exe = make_claude_npm(prefix)
@@ -372,7 +372,7 @@ def test_claude_npm_chain_others_can_write_is_refused(tmp_path, windows, which):
 
 
 def test_an_unsafe_agy_folder_is_skipped_for_a_safe_one_later(tmp_path, windows):
-    from freefall import accounts
+    from lookpa import accounts
 
     home = tmp_path / "home"
     planted = make_exe(home / ".local" / "bin" / "agy.exe")  # searched first, but others can write it

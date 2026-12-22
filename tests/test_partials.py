@@ -7,8 +7,8 @@ import json
 
 import pytest
 
-from freefall.audio.partials import PartialStarter, partials_enabled, same_words
-from freefall.config import Config, ConfigError, load_config
+from lookpa.audio.partials import PartialStarter, partials_enabled, same_words
+from lookpa.config import Config, ConfigError, load_config
 from test_early_stt import RATE, CountingSTT, voiced
 from test_server import HEADER, client, send
 
@@ -140,7 +140,7 @@ async def setup(s, stt, monkeypatch=None):
 
 def test_the_task_starts_before_the_keys_are_released(monkeypatch):
     stt = CountingSTT(text="search for jev")
-    monkeypatch.setattr("freefall.server.session.make_stt", lambda *a, **kw: stt)
+    monkeypatch.setattr("lookpa.server.session.make_stt", lambda *a, **kw: stt)
 
     async def run():
         async with client() as (ws, s):
@@ -161,7 +161,7 @@ def test_a_different_final_transcript_upgrades_the_running_task(monkeypatch):
             return "search for jev" if len(pcm) < RATE * 2 * 2 else "search for jev and keep going"
 
     stt = Changing()
-    monkeypatch.setattr("freefall.server.session.make_stt", lambda *a, **kw: stt)
+    monkeypatch.setattr("lookpa.server.session.make_stt", lambda *a, **kw: stt)
 
     async def run():
         async with client() as (ws, s):
@@ -186,7 +186,7 @@ def test_a_different_final_transcript_upgrades_the_running_task(monkeypatch):
 
 def test_cloud_speech_and_drive_mode_never_start_early(monkeypatch):
     stt = CountingSTT(text="search for jev")
-    monkeypatch.setattr("freefall.server.session.make_stt", lambda *a, **kw: stt)
+    monkeypatch.setattr("lookpa.server.session.make_stt", lambda *a, **kw: stt)
 
     async def run():
         async with client() as (ws, s):

@@ -1,5 +1,5 @@
-//! Freefall tray app (Windows): a notification-area icon that starts and stops
-//! the brain (`freefall serve`) and the voice client (`freefall-windows --voice`)
+//! LookPa tray app (Windows): a notification-area icon that starts and stops
+//! the brain (`lookpa serve`) and the voice client (`lookpa-windows --voice`)
 //! as hidden child processes.
 //!
 //! The pure parts (settings, command lines, state changes, hotkey parsing, log

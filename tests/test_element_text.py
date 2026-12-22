@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from freefall import elements
+from lookpa import elements
 
 
 @pytest.mark.parametrize(

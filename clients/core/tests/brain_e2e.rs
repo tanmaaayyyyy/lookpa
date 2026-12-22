@@ -2,7 +2,7 @@
 //! (`fake:demo`), over a loopback WebSocket. Fake OS backends: nothing on
 //! this machine is captured or touched.
 //!
-//! Runs when FREEFALL_PYTHON points at a Python with the brain installed
+//! Runs when LOOKPA_PYTHON points at a Python with the brain installed
 //! (`make test-clients` sets it); skipped otherwise.
 
 use std::io::{BufRead, BufReader};
@@ -10,12 +10,12 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use freefall_client_core::fakes;
-use freefall_client_core::privacy::{AxNode, CaptureScope, TargetBinding};
-use freefall_client_core::protocol::{BrainEvent, Mode};
-use freefall_client_core::safety::ConfirmPolicy;
-use freefall_client_core::transport::WsTransport;
-use freefall_client_core::{Client, ClientConfig};
+use lookpa_client_core::fakes;
+use lookpa_client_core::privacy::{AxNode, CaptureScope, TargetBinding};
+use lookpa_client_core::protocol::{BrainEvent, Mode};
+use lookpa_client_core::safety::ConfirmPolicy;
+use lookpa_client_core::transport::WsTransport;
+use lookpa_client_core::{Client, ClientConfig};
 
 const APP: TargetBinding = TargetBinding {
     pid: 4242,
@@ -61,8 +61,8 @@ fn brain_with_token(token: Option<&str>) -> Option<FakeBrain> {
 }
 
 fn brain_full(extra: &[&str], token: Option<&str>) -> Option<FakeBrain> {
-    let Ok(python) = std::env::var("FREEFALL_PYTHON") else {
-        eprintln!("skipped: set FREEFALL_PYTHON to a Python with the brain installed");
+    let Ok(python) = std::env::var("LOOKPA_PYTHON") else {
+        eprintln!("skipped: set LOOKPA_PYTHON to a Python with the brain installed");
         return None;
     };
     let root = repo();
@@ -79,8 +79,8 @@ fn brain_full(extra: &[&str], token: Option<&str>) -> Option<FakeBrain> {
         .env_remove("GEMINI_API_KEY")
         .env_remove("OPENROUTER_API_KEY")
         // Only the token given here: never one from the test's environment.
-        .env_remove("FREEFALL_OWNER_TOKEN")
-        .envs(token.map(|t| ("FREEFALL_OWNER_TOKEN", t)))
+        .env_remove("LOOKPA_OWNER_TOKEN")
+        .envs(token.map(|t| ("LOOKPA_OWNER_TOKEN", t)))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
@@ -124,9 +124,9 @@ fn dry_run_demo_with_the_real_brain_posts_nothing() {
     let Some(b) = brain() else { return };
     let (backends, h) = fakes::backends(None);
     let t = WsTransport::connect(&b.url, Duration::from_secs(5)).unwrap();
-    let mut c = Client::new(ClientConfig::new("freefall-test/0.1"), t, backends);
+    let mut c = Client::new(ClientConfig::new("lookpa-test/0.1"), t, backends);
     let created = c.start(Duration::from_secs(5)).unwrap();
-    assert_eq!(created.brain, "freefall/0.2");
+    assert_eq!(created.brain, "lookpa/0.2");
     run_demo(&mut c);
     let lines: Vec<&str> = c.results.iter().map(|r| r.cmd_id.as_str()).collect();
     assert!(c.results.len() >= 4, "{lines:?}");
@@ -143,11 +143,11 @@ fn dry_run_demo_with_the_real_brain_posts_nothing() {
 
 #[test]
 fn runner_distinguishes_a_connection_check_from_an_unfinished_request() {
-    use freefall_client_core::runner::{Args, parse_args, run};
+    use lookpa_client_core::runner::{Args, parse_args, run};
 
     let Some(b) = brain() else { return };
     let mut args = parse_args(&["--fake".into(), "--brain".into(), b.url.clone()]).unwrap();
-    let request = |args: &Args| run("freefall-test/0.1", args, fakes::backends(None).0);
+    let request = |args: &Args| run("lookpa-test/0.1", args, fakes::backends(None).0);
     args.seconds = 0;
     assert!(request(&args).is_ok());
     args.text = Some("show me a dry run".into());
@@ -167,10 +167,10 @@ fn a_bare_run_says_it_was_a_connection_check() {
     // No --text used to print only the session line and exit 0 (#793).
     let Some(b) = brain() else { return };
     let args: Vec<String> = ["--fake", "--brain", &b.url].iter().map(|s| s.to_string()).collect();
-    let a = freefall_client_core::runner::parse_args(&args).unwrap();
-    let out = freefall_client_core::runner::run("freefall-test/0.1", &a, fakes::backends(None).0).unwrap();
+    let a = lookpa_client_core::runner::parse_args(&args).unwrap();
+    let out = lookpa_client_core::runner::run("lookpa-test/0.1", &a, fakes::backends(None).0).unwrap();
     assert!(
-        out.iter().any(|l| l == freefall_client_core::runner::NO_SCREEN_SENT),
+        out.iter().any(|l| l == lookpa_client_core::runner::NO_SCREEN_SENT),
         "{out:?}"
     );
     // No request, no frame: nothing was captured.
@@ -199,15 +199,15 @@ fn a_refused_first_capture_leaves_a_line() {
     .iter()
     .map(|s| s.to_string())
     .collect();
-    let a = freefall_client_core::runner::parse_args(&args).unwrap();
+    let a = lookpa_client_core::runner::parse_args(&args).unwrap();
     // backends(None): the bound app has no window, so the plan refuses.
     // The task itself may time out; its lines are printed either way.
     let mut out = Vec::new();
-    let _ = freefall_client_core::runner::run_with_output(
-        "freefall-test/0.1",
+    let _ = lookpa_client_core::runner::run_with_output(
+        "lookpa-test/0.1",
         &a,
         fakes::backends(None).0,
-        freefall_client_core::runner::RunHooks::fake(),
+        lookpa_client_core::runner::RunHooks::fake(),
         |l| out.push(l),
     );
     assert!(out.iter().any(|l| l == "first capture sent no frame"), "{out:?}");
@@ -222,9 +222,9 @@ fn runner_takes_the_largest_seconds_without_overflowing() {
         .iter()
         .map(|s| s.to_string())
         .collect();
-    let mut a = freefall_client_core::runner::parse_args(&args).unwrap();
+    let mut a = lookpa_client_core::runner::parse_args(&args).unwrap();
     a.seconds = u64::MAX;
-    let out = freefall_client_core::runner::run("freefall-test/0.1", &a, fakes::backends(None).0).unwrap();
+    let out = lookpa_client_core::runner::run("lookpa-test/0.1", &a, fakes::backends(None).0).unwrap();
     assert!(out.iter().any(|l| l.starts_with("say: ")), "{out:?}");
 }
 
@@ -243,8 +243,8 @@ fn the_binaries_runner_finishes_the_demo() {
     .iter()
     .map(|s| s.to_string())
     .collect();
-    let a = freefall_client_core::runner::parse_args(&args).unwrap();
-    let out = freefall_client_core::runner::run("freefall-test/0.1", &a, fakes::backends(None).0).unwrap();
+    let a = lookpa_client_core::runner::parse_args(&args).unwrap();
+    let out = lookpa_client_core::runner::run("lookpa-test/0.1", &a, fakes::backends(None).0).unwrap();
     assert!(out[0].starts_with("session s_"), "{out:?}");
     assert!(out.iter().any(|l| l.starts_with("say: ")), "{out:?}");
     assert!(
@@ -268,16 +268,16 @@ fn the_runner_stops_on_escape_twice_from_the_monitor() {
     .iter()
     .map(|s| s.to_string())
     .collect();
-    let a = freefall_client_core::runner::parse_args(&args).unwrap();
+    let a = lookpa_client_core::runner::parse_args(&args).unwrap();
     // The user presses Esc twice on the monitor's second poll.
     let mut polls = 0;
-    let esc = |t| freefall_client_core::safety::UserEvent {
-        kind: freefall_client_core::safety::UserEventKind::KeyDown { escape: true },
+    let esc = |t| lookpa_client_core::safety::UserEvent {
+        kind: lookpa_client_core::safety::UserEventKind::KeyDown { escape: true },
         tag: 0,
         t,
     };
-    let hooks = freefall_client_core::runner::RunHooks {
-        target: freefall_client_core::runner::FAKE_TARGET,
+    let hooks = lookpa_client_core::runner::RunHooks {
+        target: lookpa_client_core::runner::FAKE_TARGET,
         consent: None,
         owner_token: None,
         user_events: Box::new(move || {
@@ -288,7 +288,7 @@ fn the_runner_stops_on_escape_twice_from_the_monitor() {
         asker: None,
         overlay: None,
     };
-    let out = freefall_client_core::runner::run_with("freefall-test/0.1", &a, fakes::backends(None).0, hooks).unwrap();
+    let out = lookpa_client_core::runner::run_with("lookpa-test/0.1", &a, fakes::backends(None).0, hooks).unwrap();
     assert!(out.iter().any(|l| l == "stopped: Esc pressed twice"), "{out:?}");
     assert!(!out.iter().any(|l| l.contains("timed out")), "{out:?}");
 }
@@ -314,7 +314,7 @@ fn private_background_demo_with_the_real_brain_stays_on_the_target() {
         rect: [540, 340, 200, 40],
         ..Default::default()
     });
-    let mut cfg = ClientConfig::new("freefall-test/0.1");
+    let mut cfg = ClientConfig::new("lookpa-test/0.1");
     cfg.mode = Mode::Background;
     cfg.scope = CaptureScope::Private {
         display: 1,
@@ -343,13 +343,13 @@ fn push_to_talk_reaches_the_real_brain_and_becomes_a_task() {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use freefall_client_core::fakes::FakeMicrophone;
-    use freefall_client_core::voice::{TalkEdge, VoiceIo, VoiceState, run_voice};
+    use lookpa_client_core::fakes::FakeMicrophone;
+    use lookpa_client_core::voice::{TalkEdge, VoiceIo, VoiceState, run_voice};
 
     let Some(b) = brain() else { return };
     let (backends, h) = fakes::backends(None);
     let t = WsTransport::connect(&b.url, Duration::from_secs(5)).unwrap();
-    let mut c = Client::new(ClientConfig::new("freefall-test/0.1"), t, backends);
+    let mut c = Client::new(ClientConfig::new("lookpa-test/0.1"), t, backends);
     c.start(Duration::from_secs(5)).unwrap();
     c.capture_once().unwrap();
     // A 440 Hz tone, loud enough for the brain's speech check;
@@ -409,10 +409,10 @@ fn push_to_talk_reaches_the_real_brain_and_becomes_a_task() {
 /// in, planned dry-run actions out, nothing touched, a clean end.
 #[test]
 fn live_with_the_real_brain_acts_on_speech_and_stops_itself() {
-    use freefall_client_core::fakes::FakeMicrophone;
-    use freefall_client_core::live::LiveConfig;
-    use freefall_client_core::openmic::OpenMicIo;
-    use freefall_client_core::runner::{OpenMic, RunHooks, parse_args, run_open_mic_with_output};
+    use lookpa_client_core::fakes::FakeMicrophone;
+    use lookpa_client_core::live::LiveConfig;
+    use lookpa_client_core::openmic::OpenMicIo;
+    use lookpa_client_core::runner::{OpenMic, RunHooks, parse_args, run_open_mic_with_output};
 
     let Some(b) = brain() else { return };
     let mut a = parse_args(&["--live", "--live-consent", "--brain", &b.url].map(String::from)).unwrap();
@@ -438,7 +438,7 @@ fn live_with_the_real_brain_acts_on_speech_and_stops_itself() {
         heard: Box::new(|_| {}),
     };
     let mut lines = Vec::new();
-    run_open_mic_with_output("freefall-test/0.1", &a, backends, RunHooks::fake(), io, None, |l| {
+    run_open_mic_with_output("lookpa-test/0.1", &a, backends, RunHooks::fake(), io, None, |l| {
         lines.push(l)
     })
     .unwrap();
@@ -456,18 +456,18 @@ fn live_is_refused_by_a_brain_that_keeps_speech_on_this_pc() {
     };
     let (backends, _) = fakes::backends(None);
     let t = WsTransport::connect(&b.url, Duration::from_secs(5)).unwrap();
-    let mut cfg = ClientConfig::new("freefall-test/0.1");
+    let mut cfg = ClientConfig::new("lookpa-test/0.1");
     cfg.live = true;
     let mut c = Client::new(cfg, t, backends);
     c.start(Duration::from_secs(5)).unwrap();
     assert!(c.voice_local, "hands-free may run here");
-    let spec = freefall_client_core::live::DEFAULT_PROVIDER;
+    let spec = lookpa_client_core::live::DEFAULT_PROVIDER;
     c.live_start(spec, true).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
         if let Some(BrainEvent::LiveState(l)) = c.pump(Duration::from_millis(50)).unwrap() {
             assert!(!l.on);
-            let why = freefall_client_core::live::explain(&l.error.unwrap(), spec);
+            let why = lookpa_client_core::live::explain(&l.error.unwrap(), spec);
             assert!(why.contains("keeps your voice on this PC"), "{why}");
             return;
         }
@@ -477,16 +477,16 @@ fn live_is_refused_by_a_brain_that_keeps_speech_on_this_pc() {
 
 /// Real speech through the whole hands-free path: a WAV (24 kHz mono) of "show
 /// me a dry run", "stop" and "yes" through the detector and the on-device
-/// recognizer. Runs only when FREEFALL_SPEECH_WAV names the file and the
+/// recognizer. Runs only when LOOKPA_SPEECH_WAV names the file and the
 /// speech model is installed.
 #[test]
 fn hands_free_understands_recorded_speech_on_this_pc() {
-    use freefall_client_core::fakes::FakeMicrophone;
-    use freefall_client_core::openmic::OpenMicIo;
-    use freefall_client_core::runner::{RunHooks, parse_args, run_open_mic_with_output};
-    use freefall_client_core::safety::{UserEvent, UserEventKind};
+    use lookpa_client_core::fakes::FakeMicrophone;
+    use lookpa_client_core::openmic::OpenMicIo;
+    use lookpa_client_core::runner::{RunHooks, parse_args, run_open_mic_with_output};
+    use lookpa_client_core::safety::{UserEvent, UserEventKind};
 
-    let Ok(wav) = std::env::var("FREEFALL_SPEECH_WAV") else {
+    let Ok(wav) = std::env::var("LOOKPA_SPEECH_WAV") else {
         return;
     };
     let Some(b) = brain_with(&["--stt", "parakeet:v3"]) else {
@@ -525,7 +525,7 @@ fn hands_free_understands_recorded_speech_on_this_pc() {
         }
     });
     let mut lines = Vec::new();
-    run_open_mic_with_output("freefall-test/0.1", &a, fakes::backends(None).0, hooks, io, None, |l| {
+    run_open_mic_with_output("lookpa-test/0.1", &a, fakes::backends(None).0, hooks, io, None, |l| {
         println!("{l}");
         lines.push(l);
     })
@@ -536,15 +536,15 @@ fn hands_free_understands_recorded_speech_on_this_pc() {
 
 #[test]
 fn the_brain_this_launch_started_proves_its_owner_token_before_any_frame() {
-    use freefall_client_core::owner::{self, Listener};
-    use freefall_client_core::runner::{RunHooks, parse_args, run_with_output};
+    use lookpa_client_core::owner::{self, Listener};
+    use lookpa_client_core::runner::{RunHooks, parse_args, run_with_output};
 
     let token = owner::random_hex().unwrap();
     let Some(b) = brain_with_token(Some(&token)) else {
         return;
     };
-    let addr = freefall_client_core::transport::loopback_addr(&b.url).unwrap();
-    assert_eq!(owner::listener(addr, Duration::from_secs(1)), Listener::Freefall);
+    let addr = lookpa_client_core::transport::loopback_addr(&b.url).unwrap();
+    assert_eq!(owner::listener(addr, Duration::from_secs(1)), Listener::LookPa);
 
     let a = parse_args(&[
         "--fake".into(),
@@ -560,7 +560,7 @@ fn the_brain_this_launch_started_proves_its_owner_token_before_any_frame() {
     };
     let mut out = Vec::new();
     run_with_output(
-        "freefall-test/0.1",
+        "lookpa-test/0.1",
         &a,
         fakes::backends(None).0,
         hooks(Some(token)),
@@ -572,7 +572,7 @@ fn the_brain_this_launch_started_proves_its_owner_token_before_any_frame() {
     // The wrong token: the brain cannot prove it, so the run stops before any frame.
     let (backends, h) = fakes::backends(None);
     let err = run_with_output(
-        "freefall-test/0.1",
+        "lookpa-test/0.1",
         &a,
         backends,
         hooks(Some(owner::random_hex().unwrap())),
@@ -580,28 +580,28 @@ fn the_brain_this_launch_started_proves_its_owner_token_before_any_frame() {
     )
     .unwrap_err();
     // The brain closes a session that does not prove its token, with a reason
-    // the client turns into plain words: another Freefall owns that brain.
-    assert_eq!(err, freefall_client_core::session::ANOTHER_FREEFALL);
+    // the client turns into plain words: another LookPa owns that brain.
+    assert_eq!(err, lookpa_client_core::session::ANOTHER_LOOKPA);
     assert_eq!(*h.grabs.borrow(), 0, "nothing captured");
 
     // A second launch without a token (a second Start menu entry or AppImage
     // while the first brain runs): the same plain words and exit code 3, not a
     // minute of waiting for a brain that cannot get the port.
     let (backends, h) = fakes::backends(None);
-    let err = run_with_output("freefall-test/0.1", &a, backends, hooks(None), |_| {}).unwrap_err();
-    assert_eq!(err, freefall_client_core::session::ANOTHER_FREEFALL);
-    assert_eq!(freefall_client_core::runner::exit_code(Err(err)), 3);
+    let err = run_with_output("lookpa-test/0.1", &a, backends, hooks(None), |_| {}).unwrap_err();
+    assert_eq!(err, lookpa_client_core::session::ANOTHER_LOOKPA);
+    assert_eq!(lookpa_client_core::runner::exit_code(Err(err)), 3);
     assert_eq!(*h.grabs.borrow(), 0, "nothing captured");
 }
 
 #[test]
 fn a_brain_this_launch_did_not_start_is_named_unverified() {
     let Some(b) = brain() else { return };
-    let a = freefall_client_core::runner::parse_args(&["--fake".into(), "--brain".into(), b.url.clone()]).unwrap();
-    let out = freefall_client_core::runner::run("freefall-test/0.1", &a, fakes::backends(None).0).unwrap();
+    let a = lookpa_client_core::runner::parse_args(&["--fake".into(), "--brain".into(), b.url.clone()]).unwrap();
+    let out = lookpa_client_core::runner::run("lookpa-test/0.1", &a, fakes::backends(None).0).unwrap();
     assert!(
         out.iter()
-            .any(|l| l == &format!("{} at {}", freefall_client_core::runner::NOT_VERIFIED, b.url)),
+            .any(|l| l == &format!("{} at {}", lookpa_client_core::runner::NOT_VERIFIED, b.url)),
         "{out:?}"
     );
 }

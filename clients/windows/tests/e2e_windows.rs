@@ -6,8 +6,8 @@
 //! Also: a full-screen frame, and the hooks seeing Esc twice.
 //!
 //! These inject input and capture the screen, so they only run when
-//! FREEFALL_WINDOWS_E2E=1 (CI sets it); elsewhere they return at once. With
-//! it set, the Private-mode test needs FREEFALL_PYTHON pointing at a Python
+//! LOOKPA_WINDOWS_E2E=1 (CI sets it); elsewhere they return at once. With
+//! it set, the Private-mode test needs LOOKPA_PYTHON pointing at a Python
 //! with the brain installed, and fails without it rather than skipping.
 #![cfg(windows)]
 
@@ -19,19 +19,19 @@ use std::rc::Rc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use freefall_client_core::backend::{Accessibility, AxAction, Capture, Frame};
-use freefall_client_core::privacy::{self, AxNode, CapturePlan, CaptureScope, TargetBinding, WindowInfo};
-use freefall_client_core::protocol::{AxElement, BrainEvent, DisplayInfo, Mode};
-use freefall_client_core::safety::{Decision, InputArbiter};
-use freefall_client_core::transport::WsTransport;
-use freefall_client_core::{Client, ClientConfig};
-use freefall_windows::{CLIENT_NAME, win};
+use lookpa_client_core::backend::{Accessibility, AxAction, Capture, Frame};
+use lookpa_client_core::privacy::{self, AxNode, CapturePlan, CaptureScope, TargetBinding, WindowInfo};
+use lookpa_client_core::protocol::{AxElement, BrainEvent, DisplayInfo, Mode};
+use lookpa_client_core::safety::{Decision, InputArbiter};
+use lookpa_client_core::transport::WsTransport;
+use lookpa_client_core::{Client, ClientConfig};
+use lookpa_windows::{CLIENT_NAME, win};
 
 const SECRET: &str = "fixture-secret-7f3a";
 
 fn enabled() -> bool {
-    if std::env::var("FREEFALL_WINDOWS_E2E").as_deref() != Ok("1") {
-        eprintln!("skipped: set FREEFALL_WINDOWS_E2E=1 on a Windows desktop you can give to the test");
+    if std::env::var("LOOKPA_WINDOWS_E2E").as_deref() != Ok("1") {
+        eprintln!("skipped: set LOOKPA_WINDOWS_E2E=1 on a Windows desktop you can give to the test");
         return false;
     }
     true
@@ -65,12 +65,12 @@ fn lines(child: &mut Child) -> Receiver<String> {
 }
 
 /// The real brain with the scripted fake model, reading its replies from `script`.
-/// Only called once `enabled()`: with FREEFALL_WINDOWS_E2E=1 a missing
-/// FREEFALL_PYTHON fails the test, so a CI step without it cannot pass by
+/// Only called once `enabled()`: with LOOKPA_WINDOWS_E2E=1 a missing
+/// LOOKPA_PYTHON fails the test, so a CI step without it cannot pass by
 /// skipping.
 fn brain(script: &PathBuf) -> (Proc, String) {
-    let python = std::env::var("FREEFALL_PYTHON")
-        .expect("FREEFALL_WINDOWS_E2E=1 needs FREEFALL_PYTHON: a Python with the brain installed");
+    let python = std::env::var("LOOKPA_PYTHON")
+        .expect("LOOKPA_WINDOWS_E2E=1 needs LOOKPA_PYTHON: a Python with the brain installed");
     let root = repo();
     let data = root.join(".scratch").join("fake-brain-windows");
     std::fs::create_dir_all(&data).unwrap();
@@ -79,7 +79,7 @@ fn brain(script: &PathBuf) -> (Proc, String) {
         .args(["--provider", "fake:scripted", "--data-dir"])
         .arg(&data)
         .current_dir(&root)
-        .env("FREEFALL_FAKE_SCRIPT_FILE", script)
+        .env("LOOKPA_FAKE_SCRIPT_FILE", script)
         .env_remove("OPENAI_API_KEY")
         .env_remove("ANTHROPIC_API_KEY")
         .env_remove("GEMINI_API_KEY")
@@ -108,7 +108,7 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_freefall-fixture"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_lookpa-fixture"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -195,7 +195,7 @@ fn private_background_session_types_and_presses_through_ui_automation() {
 
     let deadline = Instant::now() + Duration::from_secs(10);
     let target = loop {
-        match win::find_target("freefall-fixture") {
+        match win::find_target("lookpa-fixture") {
             Ok(t) => break t,
             Err(e) if Instant::now() > deadline => panic!("{e}"),
             Err(_) => std::thread::sleep(Duration::from_millis(100)),
@@ -224,7 +224,7 @@ fn private_background_session_types_and_presses_through_ui_automation() {
     cfg.scope = CaptureScope::Private {
         display: 1,
         binding: target,
-        name: "freefall-fixture".into(),
+        name: "lookpa-fixture".into(),
     };
     assert_eq!(cfg.platform.as_deref(), Some("windows"));
     let t = WsTransport::connect(&url, Duration::from_secs(5)).unwrap();
@@ -253,7 +253,7 @@ fn private_background_session_types_and_presses_through_ui_automation() {
     std::fs::write(
         &script,
         format!(
-            "type #{} \"hello from freefall\"\npress #{}\ndone \"typed and pressed\"\n",
+            "type #{} \"hello from lookpa\"\npress #{}\ndone \"typed and pressed\"\n",
             field.n.unwrap(),
             button.n.unwrap()
         ),
@@ -292,7 +292,7 @@ fn private_background_session_types_and_presses_through_ui_automation() {
         .out
         .recv_timeout(Duration::from_secs(5))
         .expect("the fixture saw no press");
-    assert_eq!(pressed, "pressed name=hello from freefall");
+    assert_eq!(pressed, "pressed name=hello from lookpa");
 
     // Privacy: the secret never left the client, nothing else was read.
     let mut seen = Vec::new();
@@ -380,8 +380,8 @@ fn the_hooks_see_the_users_escape_twice_and_ignore_the_agents() {
         std::thread::sleep(Duration::from_millis(50));
     };
     // The agent's own Esc (tagged) twice: ignored.
-    esc(freefall_windows::keys::EXTRA_INFO);
-    esc(freefall_windows::keys::EXTRA_INFO);
+    esc(lookpa_windows::keys::EXTRA_INFO);
+    esc(lookpa_windows::keys::EXTRA_INFO);
     std::thread::sleep(Duration::from_millis(200));
     let mut a = InputArbiter::new();
     let decisions: Vec<Decision> = monitor.drain().into_iter().map(|e| a.observe(e, true)).collect();
@@ -402,13 +402,13 @@ fn drive_holds_are_tracked_released_and_kept_on_the_target() {
     if !enabled() {
         return;
     }
-    use freefall_client_core::plan::PlannedEvent;
+    use lookpa_client_core::plan::PlannedEvent;
     use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     win::init().unwrap();
     let fx = fixture();
     let deadline = Instant::now() + Duration::from_secs(10);
     let target = loop {
-        match win::find_target("freefall-fixture") {
+        match win::find_target("lookpa-fixture") {
             Ok(t) => break t,
             Err(e) if Instant::now() > deadline => panic!("{e}"),
             Err(_) => std::thread::sleep(Duration::from_millis(100)),
@@ -441,7 +441,7 @@ fn drive_holds_are_tracked_released_and_kept_on_the_target() {
     let away = [
         PlannedEvent::MouseMove { x: 5.0, y: 5.0 },
         PlannedEvent::MouseDown {
-            button: freefall_client_core::lines::Button::Left,
+            button: lookpa_client_core::lines::Button::Left,
         },
     ];
     assert!(
@@ -461,7 +461,7 @@ fn drive_win_key_opens_start_and_text_reaches_it() {
     if !enabled() {
         return;
     }
-    use freefall_client_core::plan::PlannedEvent;
+    use lookpa_client_core::plan::PlannedEvent;
     use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
     win::init().unwrap();
     let mut b = win::backends(None, false).unwrap();
@@ -508,7 +508,7 @@ fn a_synthesized_talk_key_is_no_talk_press() {
     if !enabled() {
         return;
     }
-    use freefall_client_core::voice::TalkEdge;
+    use lookpa_client_core::voice::TalkEdge;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
         SendInput, VK_RCONTROL,
@@ -547,8 +547,8 @@ fn a_synthesized_talk_key_is_no_talk_press() {
     );
     assert_eq!(monitor.drain().len(), 2, "it counts as user input instead");
     // The agent's own (tagged) Right Ctrl: an ordinary, ignored event.
-    send(false, freefall_windows::keys::EXTRA_INFO);
-    send(true, freefall_windows::keys::EXTRA_INFO);
+    send(false, lookpa_windows::keys::EXTRA_INFO);
+    send(true, lookpa_windows::keys::EXTRA_INFO);
     std::thread::sleep(Duration::from_millis(200));
     assert!(monitor.drain_talk().is_empty());
     assert_eq!(monitor.drain().len(), 2);
@@ -556,14 +556,14 @@ fn a_synthesized_talk_key_is_no_talk_press() {
 
 /// The real default microphone through WASAPI: opens, records about the
 /// time it was open at 24 kHz, closes. Needs a microphone, so it runs only
-/// with FREEFALL_WINDOWS_MIC=1 (CI runners have none).
+/// with LOOKPA_WINDOWS_MIC=1 (CI runners have none).
 #[test]
 fn the_microphone_records_24_khz_while_open() {
-    if std::env::var("FREEFALL_WINDOWS_MIC").as_deref() != Ok("1") {
-        eprintln!("skipped: set FREEFALL_WINDOWS_MIC=1 on a Windows PC with a microphone");
+    if std::env::var("LOOKPA_WINDOWS_MIC").as_deref() != Ok("1") {
+        eprintln!("skipped: set LOOKPA_WINDOWS_MIC=1 on a Windows PC with a microphone");
         return;
     }
-    use freefall_client_core::voice::Microphone;
+    use lookpa_client_core::voice::Microphone;
     let mut mic = win::mic::WinMic::default();
     mic.start().unwrap();
     let opened = Instant::now();

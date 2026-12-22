@@ -3,7 +3,7 @@
 //! capture (the brain does not see its own marks: no `draw.visible`).
 //!
 //! It runs on a thread of its own with its own message loop. The scene (what
-//! is shown, expiry, limits) is `freefall_client_core::scene::Scene`; the
+//! is shown, expiry, limits) is `lookpa_client_core::scene::Scene`; the
 //! software rasteriser is [`crate::raster`]; this file only owns the windows,
 //! the timer and GDI text. The process is per-monitor DPI aware, so monitor
 //! rectangles and drawing coordinates are the same physical pixels.
@@ -14,8 +14,8 @@ use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use freefall_client_core::draw::{Op, Overlay, Rect};
-use freefall_client_core::scene::{Scene, monitors_of};
+use lookpa_client_core::draw::{Op, Overlay, Rect};
+use lookpa_client_core::scene::{Scene, monitors_of};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
@@ -127,7 +127,7 @@ impl Ink {
             .map_err(|_| "overlay: one per process".to_string())?;
         let (tx, rx) = channel::<Result<(), String>>();
         std::thread::Builder::new()
-            .name("freefall-ink".into())
+            .name("lookpa-ink".into())
             .spawn(move || {
                 // SAFETY: every window is created, pumped and destroyed on this thread.
                 let r = unsafe { run(&tx) };
@@ -232,7 +232,7 @@ unsafe fn run(ready: &std::sync::mpsc::Sender<Result<(), String>>) -> windows::c
     // SAFETY (whole body): plain Win32 calls on this thread's own windows.
     unsafe {
         let instance = GetModuleHandleW(None)?;
-        let ctrl_class = w!("FreefallInkControl");
+        let ctrl_class = w!("LookPaInkControl");
         RegisterClassW(&WNDCLASSW {
             lpfnWndProc: Some(ctrl_proc),
             hInstance: instance.into(),
@@ -242,13 +242,13 @@ unsafe fn run(ready: &std::sync::mpsc::Sender<Result<(), String>>) -> windows::c
         RegisterClassW(&WNDCLASSW {
             lpfnWndProc: Some(ink_proc),
             hInstance: instance.into(),
-            lpszClassName: w!("FreefallInk"),
+            lpszClassName: w!("LookPaInk"),
             ..Default::default()
         });
         let ctrl = CreateWindowExW(
             Default::default(),
             ctrl_class,
-            w!("Freefall ink"),
+            w!("LookPa ink"),
             Default::default(),
             0,
             0,
@@ -306,8 +306,8 @@ unsafe fn make_windows(monitors: &[(Rect, u32)]) -> windows::core::Result<Vec<Mo
             .map(|(r, dpi)| {
                 let hwnd = CreateWindowExW(
                     WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT,
-                    w!("FreefallInk"),
-                    w!("Freefall drawings"),
+                    w!("LookPaInk"),
+                    w!("LookPa drawings"),
                     WS_POPUP,
                     r.x as i32,
                     r.y as i32,

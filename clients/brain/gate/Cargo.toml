@@ -1,6 +1,6 @@
 [package]
-name = "freefall-gate"
-description = "Freefall brain safety gate in Rust: deny text and key-combination rules, verdict for verdict with the Python gate"
+name = "lookpa-gate"
+description = "LookPa brain safety gate in Rust: deny text and key-combination rules, verdict for verdict with the Python gate"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,8 +8,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-freefall-lines.workspace = true
-freefall-pycompat.workspace = true
+lookpa-lines.workspace = true
+lookpa-pycompat.workspace = true
 regex.workspace = true
 fancy-regex.workspace = true
 
