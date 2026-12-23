@@ -13,7 +13,6 @@ pub mod monitor;
 pub mod overlay;
 pub mod probe;
 pub mod speaker;
-pub mod stopbtn;
 
 use std::sync::OnceLock;
 

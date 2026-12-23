@@ -9,7 +9,7 @@
 //! rectangles and drawing coordinates are the same physical pixels.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -37,7 +37,6 @@ use windows::core::w;
 
 use crate::hooks::{self, Pumped};
 use crate::raster::{Canvas, Fonts, Mask, render};
-use crate::win::stopbtn;
 
 const WM_REFRESH: u32 = WM_APP + 10;
 const TICK_MS: u32 = 50;
@@ -46,7 +45,6 @@ const TIMER_ID: usize = 1;
 /// What the overlay thread and its handle share.
 struct Shared {
     scene: Mutex<Scene>,
-    busy: AtomicBool,
     /// The control window (as an isize: HWND is not Send).
     ctrl: AtomicIsize,
     start: Instant,
@@ -87,8 +85,6 @@ struct MonitorWindow {
 
 struct State {
     windows: Vec<MonitorWindow>,
-    stop: HWND,
-    stop_shown: bool,
     dirty: bool,
 }
 
@@ -116,7 +112,6 @@ impl Ink {
     fn start_with(keep: bool) -> Result<Ink, String> {
         let shared = Arc::new(Shared {
             scene: Mutex::new(Scene::default()),
-            busy: AtomicBool::new(false),
             ctrl: AtomicIsize::new(0),
             start: Instant::now(),
             keep,
@@ -169,11 +164,8 @@ impl Overlay for Ink {
         Ok(())
     }
 
-    fn set_busy(&mut self, busy: bool) {
-        if self.shared.busy.swap(busy, Ordering::AcqRel) != busy {
-            self.post();
-        }
-    }
+    /// Windows has no on-screen Stop button: Esc twice or the tray stops.
+    fn set_busy(&mut self, _busy: bool) {}
 }
 
 impl Drop for Ink {
@@ -259,7 +251,6 @@ unsafe fn run(ready: &std::sync::mpsc::Sender<Result<(), String>>) -> windows::c
             Some(instance.into()),
             None,
         )?;
-        let stop = stopbtn::create()?;
         let monitors = monitor_rects();
         if monitors.is_empty() {
             return Err(windows::core::Error::new(
@@ -268,14 +259,7 @@ unsafe fn run(ready: &std::sync::mpsc::Sender<Result<(), String>>) -> windows::c
             ));
         }
         let windows = make_windows(&monitors)?;
-        STATE.with(|s| {
-            *s.borrow_mut() = Some(State {
-                windows,
-                stop,
-                stop_shown: false,
-                dirty: true,
-            })
-        });
+        STATE.with(|s| *s.borrow_mut() = Some(State { windows, dirty: true }));
         SetTimer(Some(ctrl), TIMER_ID, TICK_MS, None);
         sh.ctrl.store(ctrl.0 as isize, Ordering::Release);
         let _ = ready.send(Ok(()));
@@ -290,7 +274,6 @@ unsafe fn run(ready: &std::sync::mpsc::Sender<Result<(), String>>) -> windows::c
                 for w in st.windows {
                     let _ = DestroyWindow(w.hwnd);
                 }
-                stopbtn::destroy(st.stop);
             }
         });
     }
@@ -367,7 +350,7 @@ extern "system" fn ctrl_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARA
 }
 
 /// Bring the windows up to date: expire, follow display changes, redraw what
-/// changed (or is fading), show or hide the Stop button.
+/// changed (or is fading).
 fn refresh() {
     let Some(sh) = shared() else { return };
     let now = sh.start.elapsed().as_secs_f64();
@@ -398,11 +381,6 @@ fn refresh() {
             if st.dirty || expired || fading {
                 st.dirty = false;
                 redraw(sh, st, now);
-            }
-            let busy = sh.busy.load(Ordering::Acquire);
-            if busy != st.stop_shown {
-                st.stop_shown = busy;
-                stopbtn::show(st.stop, busy);
             }
         }
     });

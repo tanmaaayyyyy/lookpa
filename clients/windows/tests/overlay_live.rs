@@ -3,7 +3,7 @@
 //! the target. It draws through a whole client session in Guide mode, then
 //! compares the overlay's own picture with where the test window really is.
 //! It never captures the screen (the overlay keeps its last picture in
-//! memory) and it only clicks on its own Stop button.
+//! memory) and it clicks nothing.
 //!
 //! Runs only with LOOKPA_OVERLAY_LIVE=1, after 2 minutes without user input.
 #![cfg(windows)]
@@ -13,20 +13,16 @@ use std::time::Duration;
 use lookpa_client_core::draw::{BLUE, Drawing, Op, Overlay, Rect, Shape};
 use lookpa_client_core::fakes;
 use lookpa_client_core::protocol::Mode;
-use lookpa_client_core::safety::UserEventKind;
 use lookpa_client_core::transport::{Transport, mem_pair};
 use lookpa_client_core::{Client, ClientConfig};
 use lookpa_windows::win;
 use lookpa_windows::win::ink::{self, Ink};
-use windows::Win32::Foundation::{POINT, RECT};
+use windows::Win32::Foundation::RECT;
 use windows::Win32::Media::timeGetTime;
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetLastInputInfo, INPUT, INPUT_0, INPUT_MOUSE, LASTINPUTINFO, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT,
-    SendInput,
-};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, FindWindowW, GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW,
-    GetWindowRect, IsWindowVisible, SetCursorPos, WS_BORDER, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
+    CreateWindowExW, DestroyWindow, FindWindowW, GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect,
+    IsWindowVisible, WS_BORDER, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
 };
 use windows::core::w;
 
@@ -62,26 +58,8 @@ fn ink_bounds(px: &[u32], w: usize) -> Option<(i64, i64, i64, i64)> {
     b
 }
 
-fn click_at(x: i32, y: i32) {
-    // SAFETY: moves the cursor and sends one left click: only over our own Stop button.
-    unsafe {
-        let _ = SetCursorPos(x, y);
-        let mouse = |flags| INPUT {
-            r#type: INPUT_MOUSE,
-            Anonymous: INPUT_0 {
-                mi: MOUSEINPUT {
-                    dwFlags: flags,
-                    ..Default::default()
-                },
-            },
-        };
-        let inputs = [mouse(MOUSEEVENTF_LEFTDOWN), mouse(MOUSEEVENTF_LEFTUP)];
-        SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
-    }
-}
-
 #[test]
-fn drawings_land_on_the_target_window_and_the_stop_button_ignores_injected_clicks() {
+fn drawings_land_on_the_target_window() {
     if std::env::var("LOOKPA_OVERLAY_LIVE").as_deref() != Ok("1") {
         eprintln!("skipped: set LOOKPA_OVERLAY_LIVE=1");
         return;
@@ -118,7 +96,6 @@ fn drawings_land_on_the_target_window_and_the_stop_button_ignores_injected_click
     unsafe { GetWindowRect(target, &mut r).unwrap() };
     assert_eq!((r.left, r.top, r.right, r.bottom), (tx, ty, tx + tw, ty + th));
 
-    let monitor = win::monitor::Monitor::start().unwrap();
     let mut ink = Ink::start_with_snapshots().expect("the overlay starts");
     let monitors = ink.monitors();
     eprintln!("monitors: {monitors:?}");
@@ -221,32 +198,7 @@ fn drawings_land_on_the_target_window_and_the_stop_button_ignores_injected_click
     let refused = c.results.iter().find(|r| r.cmd_id == "c2").unwrap();
     assert!(!refused.ok && refused.error.as_deref() == Some("bad_command: guide mode never acts"));
 
-    // 4. The Stop button shows while a task runs, and an injected click does not stop it.
-    let _ = monitor.drain();
-    say(&mut brain, "computer.label.updated", r#"{"label":"Working"}"#);
-    c.pump(Duration::from_millis(200)).unwrap();
-    std::thread::sleep(Duration::from_millis(300));
-    let b = win::stopbtn::rect();
-    assert!(b[2] > b[0] && b[3] > b[1], "the Stop button is shown: {b:?}");
-    let mut saved = POINT::default();
-    // SAFETY: plain query.
-    unsafe {
-        let _ = GetCursorPos(&mut saved);
-    }
-    click_at((b[0] + b[2]) / 2, (b[1] + b[3]) / 2);
-    std::thread::sleep(Duration::from_millis(300));
-    let events = monitor.drain();
-    // SAFETY: puts the cursor back.
-    unsafe {
-        let _ = SetCursorPos(saved.x, saved.y);
-    }
-    assert!(
-        events.iter().all(|e| e.kind != UserEventKind::StopButton),
-        "an injected click must not stop: {events:?}"
-    );
-    assert!(!c.stopped());
-
-    // 5. The end of the task clears everything and hides the button.
+    // 4. The end of the task clears everything.
     say(&mut brain, "computer.label.updated", r#"{"label":"Paused"}"#);
     c.pump(Duration::from_millis(200)).unwrap();
     std::thread::sleep(Duration::from_millis(300));
@@ -255,7 +207,6 @@ fn drawings_land_on_the_target_window_and_the_stop_button_ignores_injected_click
         snap.px.is_empty() || ink_bounds(&snap.px, snap.w).is_none(),
         "cleared at the end of the task"
     );
-    assert_eq!(win::stopbtn::rect(), [0; 4], "the button is hidden");
     drop(c);
 
     // SAFETY: our own window.

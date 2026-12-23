@@ -299,6 +299,12 @@ Hands-free listening: the microphone stays open.
   - Before it sends, deletes or pays, it asks for a key press. Saying yes does nothing.";
 
 fn live_screen(company: &str) -> String {
+    // The Windows client has no on-screen Stop button.
+    let stop = if cfg!(windows) {
+        "Esc twice"
+    } else {
+        "Esc twice or the Stop button"
+    };
     format!(
         "\
 Live mode: your voice and your screen are streamed to {company}, and it costs money.
@@ -307,7 +313,7 @@ Live mode: your voice and your screen are streamed to {company}, and it costs mo
   - {company} bills your API key for it, by use. Longer sessions cost more per minute.
   - On a free API plan the company may use what it receives to improve its products.
   - It stops by itself after a quiet time and at a maximum length. The badge shows the time.
-  - Ctrl+Shift+F9 turns the microphone off and on. Esc twice or the Stop button ends it.
+  - Ctrl+Shift+F9 turns the microphone off and on. {stop} ends it.
   - Before it sends, deletes or pays, it asks for a key press. Saying yes does nothing."
     )
 }

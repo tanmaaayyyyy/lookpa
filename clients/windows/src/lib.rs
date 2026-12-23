@@ -16,8 +16,8 @@
 //! - user monitor: low-level keyboard and mouse hooks; Esc twice stops
 //!   everything, user input takes over ([`hooks`], `win::monitor`).
 //! - overlay: a transparent click-through window per monitor for the brain's
-//!   drawings, and an on-screen Stop button; both outside screen capture
-//!   ([`raster`], `win::ink`, `win::stopbtn`). `draw` is advertised only if it started.
+//!   drawings, outside screen capture
+//!   ([`raster`], `win::ink`). `draw` is advertised only if it started.
 //! - Buddy ([`buddy`], `win::buddy`): a companion that follows the pointer
 //!   beside the voice badge, outside screen capture unless asked for.
 //! - hands-free (`--hands-free`) and Live (`--live`): the same microphone kept
@@ -293,7 +293,7 @@ fn real(a: &Args, owner_token: Option<String>, output: impl FnMut(String)) -> Re
         _ => Some(RunHooks::console_confirm()),
     };
     let events = monitor.clone();
-    // The drawing overlay and Stop button. If it cannot start the client says
+    // The drawing overlay. If it cannot start the client says
     // so and does not advertise `draw`, so the brain never sends it a drawing.
     let overlay: Option<Box<dyn lookpa_client_core::draw::Overlay>> = match win::ink::Ink::start() {
         Ok(ink) => Some(Box::new(ink)),
