@@ -302,7 +302,18 @@ impl App {
         m
     }
 
+    /// Run a menu choice. A changed setting restarts a running LookPa, so the
+    /// menu's tick never shows a mode that is not the one in use.
     fn command(&mut self, id: u32) {
+        let before = self.settings.clone();
+        self.choose(id);
+        if self.state.is_active() && before.needs_restart(&self.settings) {
+            self.stop();
+            self.start();
+        }
+    }
+
+    fn choose(&mut self, id: u32) {
         match id {
             0 => {}
             ID_TOGGLE => {

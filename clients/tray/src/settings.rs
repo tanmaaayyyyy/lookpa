@@ -97,6 +97,16 @@ pub fn valid_app(name: &str) -> bool {
 }
 
 impl Settings {
+    /// Whether a running LookPa must be restarted to follow these settings.
+    /// Everything but the hotkey is read only when it starts.
+    pub fn needs_restart(&self, new: &Settings) -> bool {
+        let same_hotkey = Settings {
+            hotkey: self.hotkey.clone(),
+            ..new.clone()
+        };
+        *self != same_hotkey
+    }
+
     /// Replace anything unusable with its default, so a hand-edited file cannot
     /// put odd text on a command line.
     pub fn sanitized(mut self) -> Self {
@@ -163,6 +173,22 @@ pub fn save(path: &Path, settings: &Settings) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_mode_needs_a_restart_but_a_new_hotkey_does_not() {
+        let old = Settings::default();
+        assert!(!old.needs_restart(&old.clone()));
+        let drive = Settings {
+            mode: Mode::Drive,
+            ..old.clone()
+        };
+        assert!(old.needs_restart(&drive));
+        let key = Settings {
+            hotkey: "ctrl+alt+f9".into(),
+            ..old.clone()
+        };
+        assert!(!old.needs_restart(&key));
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("lookpa-tray-{name}-{}", std::process::id()));

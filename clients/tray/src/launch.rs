@@ -7,6 +7,7 @@
 use crate::cmdline::{self, CmdError};
 use crate::logs::{self, BRAIN_READY, CLIENT_READY, SignIn};
 use crate::settings::{Mode, Settings};
+use lookpa_client_core::owner;
 use std::fs::File;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -145,9 +146,32 @@ pub fn resolve_client() -> Result<PathBuf, String> {
     beside.ok_or_else(|| "lookpa-windows.exe is not next to the tray app.".to_string())
 }
 
+/// What the client is told through its environment: whose brain it talks to,
+/// and whether Buddy shows in recordings.
+fn client_env<'a>(s: &Settings, token: &'a str, url: &'a str) -> [(&'static str, Option<&'a str>); 3] {
+    [
+        (owner::TOKEN_ENV, Some(token)),
+        (owner::BRAIN_ENV, Some(url)),
+        ("LOOKPA_BUDDY_IN_RECORDINGS", s.buddy_in_recordings.then_some("1")),
+    ]
+}
+
 /// Is `port` free on loopback right now?
 pub fn port_is_free(port: u16) -> bool {
     std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
+}
+
+/// A restart can arrive while the cancelled start is still shutting its brain
+/// down, so give the port a few seconds before calling it taken.
+fn port_frees_up(port: u16, cancel: &AtomicBool) -> bool {
+    let until = Instant::now() + Duration::from_secs(3);
+    while !port_is_free(port) {
+        if cancel.load(Ordering::SeqCst) || Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    true
 }
 
 /// `claude auth status`, hidden, with a time limit. Only its printed status is read.
@@ -267,7 +291,7 @@ pub fn start(plan: &StartPlan, logs: &Logs, cancel: &AtomicBool) -> Result<Runni
     if cmdline::uses_claude_plan(&s.planner) && claude_sign_in() == SignIn::SignedOut {
         return Err("Claude is signed out. Use \"Sign in with Claude\" in the menu, then Start.".into());
     }
-    if !port_is_free(s.port) {
+    if !port_frees_up(s.port, cancel) {
         return Err(format!(
             "Port {} is already in use (another brain?). Change \"port\" in tray.json, or stop that program.",
             s.port
@@ -275,7 +299,11 @@ pub fn start(plan: &StartPlan, logs: &Logs, cancel: &AtomicBool) -> Result<Runni
     }
     std::fs::create_dir_all(&logs.dir).map_err(|e| format!("could not create {}: {e}", logs.dir.display()))?;
 
-    let mut brain = spawn_hidden(&resolve_python(), &cmdline::brain_args(s), &[], &logs.brain)?;
+    // The brain allows Drive only to the app that started it: both get a fresh
+    // token, which the client proves it holds (clients/core/src/owner.rs).
+    let token = owner::random_hex()?;
+    let brain_env = [(owner::TOKEN_ENV, Some(token.as_str()))];
+    let mut brain = spawn_hidden(&resolve_python(), &cmdline::brain_args(s), &brain_env, &logs.brain)?;
     if let Err(e) = wait_ready(
         &mut brain,
         "The brain",
@@ -287,8 +315,8 @@ pub fn start(plan: &StartPlan, logs: &Logs, cancel: &AtomicBool) -> Result<Runni
         kill_tree(&mut brain);
         return Err(e);
     }
-    let buddy = s.buddy_in_recordings.then_some("1");
-    let env = [("LOOKPA_BUDDY_IN_RECORDINGS", buddy)];
+    let url = cmdline::brain_url(s.port);
+    let env = client_env(s, &token, &url);
     let mut client = match spawn_hidden(&client_exe, &client_args, &env, &logs.client) {
         Ok(c) => c,
         Err(e) => {
@@ -313,4 +341,19 @@ pub fn start(plan: &StartPlan, logs: &Logs, cancel: &AtomicBool) -> Result<Runni
         client,
         mode: s.mode,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_client_gets_the_brains_token_for_that_brain_only() {
+        let s = Settings::default();
+        let url = cmdline::brain_url(s.port);
+        let env = client_env(&s, "token", &url);
+        assert!(env.contains(&(owner::TOKEN_ENV, Some("token"))));
+        assert!(env.contains(&(owner::BRAIN_ENV, Some(url.as_str()))));
+        assert!(env.contains(&("LOOKPA_BUDDY_IN_RECORDINGS", None)));
+    }
 }
