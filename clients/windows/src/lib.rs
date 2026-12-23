@@ -36,6 +36,7 @@ pub mod buddy;
 pub mod frame;
 pub mod hooks;
 pub mod keys;
+pub mod paste;
 pub mod raster;
 pub mod talk;
 pub mod uia;

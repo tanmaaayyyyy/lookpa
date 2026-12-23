@@ -175,21 +175,25 @@ pub fn typed(text: &str) -> Vec<Typed> {
     out
 }
 
-/// Drive mode's pause between typed characters, in milliseconds (public
-/// #939). One `SendInput` burst of KEYEVENTF_UNICODE records dropped and
-/// repeated characters in Windows 11 Notepad while SendInput accepted every
-/// record (a classic EDIT control took the same burst exactly). On the
-/// reporter's machine, 1 character per call with a ~15 ms pause was exact in
-/// 30 of 30 runs (and 9 of 9 on `main`), 8-character batches in 14 of 30,
-/// one batch in 3 of 10, and squeezing long lines down to 6 ms corrupted 1
-/// of 3 2,000-character runs (1,993/2,000 chars, edit distance 10). Keep the
-/// full 15 ms pause at every length. The brain refuses a Windows Drive `type`
-/// line over 1,000 characters (`WINDOWS_DRIVE_TYPE_CHARS` in `dispatch.py`), so
-/// a line takes at most about 15 s, inside its 30 s wait for the command.
+/// The least pause between typed characters in Drive mode, in milliseconds
+/// (public #939). One `SendInput` burst dropped and repeated characters in
+/// Windows 11 Notepad. 15 ms was exact on the reporter's PC but not on ours,
+/// so longer text is pasted (`crate::paste`) and typing uses
+/// [`TYPE_GAP_EASY_MS`] when there is time for it.
 pub const TYPE_GAP_MS: u64 = 15;
+/// The pause used while the whole line still fits [`TYPE_BUDGET_MS`].
+pub const TYPE_GAP_EASY_MS: u64 = 30;
+/// The brain waits 30 s for a command, and refuses a Windows Drive `type` line
+/// over 1,000 characters (`WINDOWS_DRIVE_TYPE_CHARS` in `dispatch.py`).
+const TYPE_BUDGET_MS: u64 = 24_000;
 
-/// Drive mode types one character per SendInput call, with [`TYPE_GAP_MS`]
-/// between characters: each `Unicode` event becomes one event per character
+/// The pause between the characters of a text of `chars` characters.
+pub fn type_gap_ms(chars: usize) -> u64 {
+    (TYPE_BUDGET_MS / chars.max(1) as u64).clamp(TYPE_GAP_MS, TYPE_GAP_EASY_MS)
+}
+
+/// Drive mode types one character per SendInput call, with
+/// [`type_gap_ms`] between characters: each `Unicode` event becomes one event per character
 /// with a pause between them, and `drive` sends each run between pauses as
 /// its own call. The flags say which sleeps are those pauses (`drive` checks
 /// for a stop there). A character is never split (a surrogate pair stays in
@@ -206,9 +210,10 @@ pub fn pace_typing(events: &[PlannedEvent]) -> (Vec<PlannedEvent>, Vec<bool>) {
             continue;
         };
         let text = text.replace("\r\n", "\n");
+        let ms = type_gap_ms(text.chars().count());
         for (i, ch) in text.chars().enumerate() {
             if i > 0 {
-                out.push(PlannedEvent::Sleep { ms: TYPE_GAP_MS });
+                out.push(PlannedEvent::Sleep { ms });
                 gap.push(true);
             }
             out.push(PlannedEvent::Unicode { text: ch.to_string() });
@@ -216,6 +221,55 @@ pub fn pace_typing(events: &[PlannedEvent]) -> (Vec<PlannedEvent>, Vec<bool>) {
         }
     }
     (out, gap)
+}
+
+/// Languages usually typed through an input method (Chinese, Japanese, Korean,
+/// Vietnamese, Hindi and other Indic languages, Amharic): real key presses
+/// would go into its composition, so their text stays KEYEVENTF_UNICODE.
+const INPUT_METHOD_LANGS: [u16; 15] = [
+    0x04, 0x11, 0x12, 0x2A, 0x39, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4A, 0x4B, 0x4C, 0x4E, 0x5E,
+];
+
+/// Whether a layout's language (its LANGID) can take typed text as real keys.
+pub fn types_with_keys(lang: u16) -> bool {
+    !INPUT_METHOD_LANGS.contains(&(lang & 0x3FF))
+}
+
+/// Typed characters as real key presses where `key_for` knows the key (and
+/// whether Shift goes with it); every other record as it was. A
+/// KEYEVENTF_UNICODE press reaches the app as VK_PACKET, whose character is
+/// looked up when the app gets to the message: Windows 11 Notepad, a moment
+/// behind, then reads the newest character for every press it is behind
+/// ("house" came out as "ooooooouse" with the 15 ms pause). A
+/// real key press carries its own key.
+pub fn real_keys(records: &[Record], key_for: &dyn Fn(char) -> Option<(u16, bool)>) -> Vec<Record> {
+    const VK_SHIFT: u16 = 0x10;
+    let key = |vk, flags| Record::Key { vk, scan: 0, flags };
+    let mut out = Vec::with_capacity(records.len() * 2);
+    for r in records {
+        let known = match r {
+            Record::Key { vk: 0, scan, flags } if flags & KEYEVENTF_UNICODE != 0 => char::from_u32(u32::from(*scan))
+                .and_then(key_for)
+                .map(|k| (k, flags & KEYEVENTF_KEYUP != 0)),
+            _ => None,
+        };
+        match known {
+            None => out.push(r.clone()),
+            Some(((vk, shift), false)) => {
+                if shift {
+                    out.push(key(VK_SHIFT, 0));
+                }
+                out.push(key(vk, 0));
+            }
+            Some(((vk, shift), true)) => {
+                out.push(key(vk, KEYEVENTF_KEYUP));
+                if shift {
+                    out.push(key(VK_SHIFT, KEYEVENTF_KEYUP));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// What drive mode checks before each typed character after the first
@@ -521,7 +575,7 @@ fn records_each(events: &[PlannedEvent], screen: VirtualScreen, layout: &dyn Fn(
 }
 
 /// Key-up and button-up records for what a cut-short prefix left down.
-fn ups_for(prefix: &[Record]) -> Vec<Record> {
+pub fn ups_for(prefix: &[Record]) -> Vec<Record> {
     let mut down: Vec<Record> = Vec::new();
     for r in prefix {
         match *r {
@@ -674,6 +728,46 @@ pub fn records_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_characters_become_real_keys_where_the_layout_has_them() {
+        let events = [PlannedEvent::Unicode {
+            text: "aB\u{2014}\n".into(),
+        }];
+        let records = records_with(&events, SCREEN, &no_layout).unwrap();
+        let key_for = |c: char| match c {
+            'a' => Some((0x41, false)),
+            'B' => Some((0x42, true)),
+            _ => None,
+        };
+        let k = |vk, scan, flags| Record::Key { vk, scan, flags };
+        let up = KEYEVENTF_KEYUP;
+        assert_eq!(
+            real_keys(&records, &key_for),
+            [
+                k(0x41, 0, 0),
+                k(0x41, 0, up),
+                k(0x10, 0, 0),
+                k(0x42, 0, 0),
+                k(0x42, 0, up),
+                k(0x10, 0, up),
+                k(0, 0x2014, KEYEVENTF_UNICODE),
+                k(0, 0x2014, KEYEVENTF_UNICODE | up),
+                k(VK_RETURN, 0, 0),
+                k(VK_RETURN, 0, up),
+            ]
+        );
+        assert_eq!(real_keys(&records, &|_| None), records);
+    }
+
+    #[test]
+    fn input_method_languages_keep_unicode_typing() {
+        assert!(
+            types_with_keys(0x0409) && types_with_keys(0x4009),
+            "English (US, India)"
+        );
+        assert!(!types_with_keys(0x0411) && !types_with_keys(0x0804) && !types_with_keys(0x0439));
+    }
 
     #[test]
     fn named_letters_function_and_layout_keys() {
@@ -1086,7 +1180,7 @@ mod tests {
             PlannedEvent::Unicode { text: String::new() },
             PlannedEvent::Sleep { ms: 5 },
         ];
-        let gap = PlannedEvent::Sleep { ms: TYPE_GAP_MS };
+        let gap = PlannedEvent::Sleep { ms: TYPE_GAP_EASY_MS };
         let ch = |s: &str| PlannedEvent::Unicode { text: s.into() };
         let (paced, gaps) = pace_typing(&events);
         assert_eq!(
@@ -1137,7 +1231,7 @@ mod tests {
         .unwrap();
         let sizes: Vec<usize> = sent.iter().map(Vec::len).collect();
         assert_eq!(sizes, vec![2, 2, 4, 2], "h, i, the surrogate pair, one Return");
-        assert_eq!(paused, vec![TYPE_GAP_MS; 3]);
+        assert_eq!(paused, vec![TYPE_GAP_EASY_MS; 3]);
         assert_eq!(
             sent[3],
             vec![
@@ -1317,19 +1411,19 @@ mod tests {
             let pauses = pause_list("a".repeat(n));
             assert_eq!(pauses.len(), n - 1, "{n} characters");
             assert!(
-                pauses.iter().all(|&ms| ms == TYPE_GAP_MS),
-                "{n} characters must keep TYPE_GAP_MS"
+                pauses.iter().all(|&ms| ms == type_gap_ms(n) && ms >= TYPE_GAP_MS),
+                "{n} characters must keep their pause"
             );
         }
         // CRLF collapses to one Return, so 1,000 CRLF pairs have 999 pauses.
         let crlf_pauses = pause_list("\r\n".repeat(1000));
         assert_eq!(crlf_pauses.len(), 999);
-        assert!(crlf_pauses.iter().all(|&ms| ms == TYPE_GAP_MS));
+        assert!(crlf_pauses.iter().all(|&ms| ms >= TYPE_GAP_MS));
         // The longest line the brain sends Windows Drive (1,000 characters)
-        // pauses at most half of the brain's 30 s wait for the command.
+        // stays well inside the brain's 30 s wait for the command.
         let max_pauses_ms: u64 = pause_list("a".repeat(1_000)).into_iter().sum();
-        assert_eq!(max_pauses_ms, 999 * TYPE_GAP_MS);
-        assert!(max_pauses_ms <= 15_000);
+        assert_eq!(max_pauses_ms, 999 * type_gap_ms(1000));
+        assert!(max_pauses_ms <= TYPE_BUDGET_MS);
         // A stop mid-line still cuts a MAX_TYPE_CHARS line at the next pause.
         let mut held = Held::default();
         let sent = std::cell::Cell::new(0usize);
@@ -1346,7 +1440,7 @@ mod tests {
             },
             &mut |_| panic!("typing pauses go through pause"),
             &mut |ms, _| {
-                assert_eq!(ms, TYPE_GAP_MS);
+                assert_eq!(ms, type_gap_ms(MAX_TYPE_CHARS));
                 if sent.get() == 5 {
                     Err("interrupted: user input while typing".into())
                 } else {

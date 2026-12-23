@@ -19,7 +19,7 @@ A grey icon appears. Menu: **Start/Stop**, **Mode**, **Listening**, **Planner**,
 | Mode | What it does |
 |---|---|
 | **Background** (default) | Works inside one app window you pick (e.g. Notepad), even behind other windows. Your mouse and keyboard stay yours. Only that window is captured. |
-| **Drive** | Uses the real desktop with synthetic mouse and keys. First use shows a consent screen. Any real key or mouse movement by you stops the run (takeover). |
+| **Drive** | Uses the real desktop with synthetic mouse and keys. First use shows a consent screen. Any real click, scroll or key press by you stops the run. Moving the mouse stops it between steps, but not in the middle of typing. |
 | **Guide** | Draws where to click (boxes, arrows, steps) and clicks nothing. |
 | Dry run (CLI only) | Plans and prints, performs nothing. |
 
@@ -64,6 +64,7 @@ Set under Tray > Planner. New settings default to `claude-cli:sonnet`; an existi
 
 ## Known limits
 
+- Drive pastes text of 40 characters or more, because Windows 11 Notepad loses letters of long typed text. It borrows your clipboard for about a second and puts back copied text or pictures. If you copied files, or the window is a terminal or a remote desktop, it types instead and letters can go missing. Apps that block pasting may show nothing. Pasted text appears at once, so `Esc` cannot stop it halfway; `Ctrl+Z` usually undoes it.
 - Background mode: click and drag in some apps report success but do nothing; select-all/typing work in plain text boxes.
 - A planner can misread speech or choose a wrong target; the safety gate and confirmations still apply, but supervise Drive.
 - Claude-plan use counts against your plan; long Drive tasks can use a lot. Personal use only; do not share a signed-in PC as a service.

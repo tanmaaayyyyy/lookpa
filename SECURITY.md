@@ -12,8 +12,8 @@ best effort.
 ## What LookPa does to keep you safe
 
 - **Tells you first.** Before the first screen leaves your PC, it names who receives it.
-- **Stops fast.** `Esc` twice stops everything. In Drive mode, any real key or mouse movement by you
-  stops the run.
+- **Stops fast.** `Esc` twice stops everything. In Drive mode, any real click, scroll or key press by you
+  stops the run. Moving the mouse stops it between steps, but not in the middle of typing.
 - **Asks before risky actions.** Sending, deleting, paying, entering credentials, quitting and
   closing ask first. You answer with a physical key. A spoken "yes" approves nothing, and no answer
   means no.

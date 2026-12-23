@@ -19,7 +19,7 @@
 
 - 🎙️ **Talk to it.** Push to talk or hands-free. Speech becomes text on your PC.
 - 🪟 **Works in the background.** It uses one window you pick while you keep your mouse.
-- 🖱️ **Or takes the wheel.** Drive mode uses the real desktop. Touch your mouse and it stops.
+- 🖱️ **Or takes the wheel.** Drive mode uses the real desktop. Click or press a key and it stops.
 - 👉 **Or just shows you.** Guide mode draws where to click and clicks nothing.
 - 🔁 **Follow-ups.** It remembers your last few requests until you stop it.
 - 💜 **Buddy.** A small companion that follows your cursor and tells you when something is wrong.

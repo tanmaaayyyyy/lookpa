@@ -15,8 +15,9 @@ use lookpa_client_core::protocol::Mode;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetKeyboardLayout, HKL, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS,
-    KEYBDINPUT, MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS, MOUSEINPUT, MapVirtualKeyW, SendInput, VIRTUAL_KEY, VkKeyScanExW,
+    GetAsyncKeyState, GetKeyState, GetKeyboardLayout, HKL, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE,
+    KEYBD_EVENT_FLAGS, KEYBDINPUT, MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS, MOUSEINPUT, MapVirtualKeyW, SendInput,
+    ToUnicodeEx, VIRTUAL_KEY, VK_CAPITAL, VkKeyScanExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GUITHREADINFO, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics, GetWindowThreadProcessId,
@@ -26,6 +27,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use super::{monitor, probe};
 use crate::background::{self, Msg};
 use crate::keys::{self, EXTRA_INFO, Record};
+use crate::paste;
 use crate::winlist;
 
 /// Holds what the agent holds down in drive mode, so the modifier guard
@@ -232,6 +234,74 @@ fn layout_fn(layout: HKL) -> impl Fn(char) -> Option<i16> {
     }
 }
 
+/// Caps Lock now. Read on a fresh thread: `GetKeyState` answers from the
+/// calling thread's own queue, which this thread may not have pumped lately.
+fn caps_lock() -> bool {
+    std::thread::spawn(|| {
+        // SAFETY: a plain read.
+        unsafe { GetKeyState(i32::from(VK_CAPITAL.0)) & 1 != 0 }
+    })
+    .join()
+    .unwrap_or(false)
+}
+
+/// The key, and whether Shift goes with it, that types exactly `c` in
+/// `layout`; None when none does alone (AltGr, a dead key, no key).
+fn key_for(c: char, layout: HKL, caps: bool) -> Option<(u16, bool)> {
+    const KEEP_KEYBOARD_STATE: u32 = 4;
+    let [low, high] = layout_fn(layout)(c)?.to_le_bytes();
+    if high > 1 {
+        return None;
+    }
+    [high == 1, high == 0].into_iter().find_map(|shift| {
+        let mut state = [0u8; 256];
+        state[0x10] = if shift { 0x80 } else { 0 };
+        state[usize::from(VK_CAPITAL.0)] = u8::from(caps);
+        let mut out = [0u16; 8];
+        // SAFETY: a lookup in the layout; the flag keeps the keyboard state (dead keys) as it was.
+        let n = unsafe { ToUnicodeEx(u32::from(low), 0, &state, &mut out, KEEP_KEYBOARD_STATE, Some(layout)) };
+        (n == 1 && u32::from(out[0]) == u32::from(c)).then_some((u16::from(low), shift))
+    })
+}
+
+/// Pastes `text` into the window in front and puts the clipboard back. False
+/// when it must be typed instead: nothing was sent and the clipboard is as it
+/// was. `check` is asked right before the paste and after it.
+fn paste_text(text: &str, check: &mut dyn FnMut() -> Result<(), String>) -> Result<bool, String> {
+    /// A click just before must reach its field first.
+    const SETTLE: Duration = Duration::from_millis(60);
+    /// Windows does not say when an app has read the clipboard. Too early and
+    /// it would paste the user's own copied text.
+    const READ_TIME: Duration = Duration::from_millis(1000);
+    const VK_CONTROL: u16 = 0x11;
+    const VK_V: u16 = 0x56;
+    std::thread::sleep(SETTLE);
+    check()?;
+    // SAFETY: a plain read.
+    if !paste::window_takes_paste(&probe::class_name(unsafe { GetForegroundWindow() })) {
+        return Ok(false);
+    }
+    let Some(borrowed) = super::paste::borrow(text) else {
+        return Ok(false);
+    };
+    check()?;
+    let key = |vk, flags| Record::Key { vk, scan: 0, flags };
+    let up = keys::KEYEVENTF_KEYUP;
+    let records = [key(VK_CONTROL, 0), key(VK_V, 0), key(VK_V, up), key(VK_CONTROL, up)];
+    let sent = send(&records);
+    if sent < records.len() {
+        let release = keys::ups_for(&records[..sent]);
+        if !release.is_empty() {
+            send(&release);
+        }
+        return Err("input: SendInput was blocked part way (UIPI or a secure desktop); held keys released".into());
+    }
+    std::thread::sleep(READ_TIME);
+    drop(borrowed);
+    check()?;
+    Ok(true)
+}
+
 impl WinInput {
     fn drive(&mut self, events: &[PlannedEvent], target: Option<TargetBinding>) -> Result<&'static str, String> {
         // SAFETY: GetAsyncKeyState only reads key state.
@@ -284,19 +354,79 @@ impl WinInput {
         // SAFETY: a plain read.
         let front = || unsafe { GetForegroundWindow() }.0 as isize;
         let on_target = |w: isize| target.is_none_or(|t| owned_by(HWND(w as *mut _), t));
+        // Text goes as real key presses (`keys::real_keys`), but not while the
+        // agent holds a key: Ctrl held and a real "a" would be a shortcut.
+        let with_keys = self.held.is_empty()
+            && !events.iter().any(|e| matches!(e, PlannedEvent::KeyDown { .. }))
+            && events.iter().any(|e| matches!(e, PlannedEvent::Unicode { .. }))
+            && keys::types_with_keys(layout.0 as usize as u16);
+        let caps = with_keys && caps_lock();
+        let mut send_typed = |batch: &[Record]| {
+            if !with_keys {
+                return send(batch);
+            }
+            let real = keys::real_keys(batch, &|c| key_for(c, layout, caps));
+            let sent = send(&real);
+            if sent >= real.len() {
+                return batch.len();
+            }
+            // Cut short: let go of what went down, and report none of it sent.
+            let release = keys::ups_for(&real[..sent]);
+            if !release.is_empty() {
+                send(&release);
+            }
+            0
+        };
         let mut watch = keys::TypingWatch::new(&user_input, &modifiers, &front, &on_target);
-        let driven = keys::drive(
-            events,
-            screen,
-            &layout_fn(layout),
-            &mut self.held,
-            &mut send,
-            &mut |ms| std::thread::sleep(Duration::from_millis(ms)),
-            &mut |ms, held| {
-                std::thread::sleep(Duration::from_millis(ms));
-                watch.check(held)
-            },
-        );
+        let can_paste = self.held.is_empty() && !events.iter().any(|e| matches!(e, PlannedEvent::KeyDown { .. }));
+        let mut run = |events: &[PlannedEvent], held: &mut Held, watch: &mut keys::TypingWatch| {
+            keys::drive(
+                events,
+                screen,
+                &layout_fn(layout),
+                held,
+                &mut send_typed,
+                &mut |ms| std::thread::sleep(Duration::from_millis(ms)),
+                &mut |ms, held| {
+                    std::thread::sleep(Duration::from_millis(ms));
+                    watch.check(held)
+                },
+            )
+        };
+        // Longer text is pasted where that is safe; everything around it, and
+        // any text that is not, is sent as events in order.
+        let mut driven = Ok(());
+        let mut from = 0;
+        for (i, e) in events.iter().enumerate() {
+            let PlannedEvent::Unicode { text } = e else { continue };
+            let Some(plan) = paste::plan(text).filter(|_| can_paste) else {
+                continue;
+            };
+            driven = run(&events[from..i], &mut self.held, &mut watch);
+            from = i;
+            if driven.is_err() {
+                break;
+            }
+            match paste_text(&plan.body, &mut || watch.check(&Held::default())) {
+                Ok(false) => {} // typed with the events that follow
+                Ok(true) => {
+                    from = i + 1;
+                    if plan.returns > 0 {
+                        let returns = PlannedEvent::Unicode {
+                            text: "\n".repeat(plan.returns),
+                        };
+                        driven = run(&[returns], &mut self.held, &mut watch);
+                    }
+                }
+                Err(e) => driven = Err(e),
+            }
+            if driven.is_err() {
+                break;
+            }
+        }
+        if driven.is_ok() {
+            driven = run(&events[from..], &mut self.held, &mut watch);
+        }
         self.held_layout.after_batch(&self.held, layout);
         driven?;
         Ok("hid-events")
@@ -357,5 +487,26 @@ impl WinInput {
             return Err(format!("input: Windows blocked releasing {}", names.join(", ")));
         }
         Ok(names)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn letters_have_a_real_key_with_and_without_caps_lock() {
+        // SAFETY: a plain read.
+        let layout = unsafe { GetKeyboardLayout(0) };
+        if layout.0 as usize as u16 & 0x3FF != 0x09 {
+            return; // only an English layout is known to have these keys
+        }
+        for caps in [false, true] {
+            assert_eq!(key_for('a', layout, caps), Some((0x41, caps)));
+            assert_eq!(key_for('A', layout, caps), Some((0x41, !caps)));
+            assert_eq!(key_for(' ', layout, caps), Some((0x20, false)));
+            assert_eq!(key_for('\u{1F600}', layout, caps), None);
+            assert_eq!(key_for('\u{2014}', layout, caps), None);
+        }
     }
 }

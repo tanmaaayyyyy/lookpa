@@ -11,6 +11,7 @@ pub mod jpeg;
 pub mod mic;
 pub mod monitor;
 pub mod overlay;
+pub mod paste;
 pub mod probe;
 pub mod speaker;
 

@@ -329,7 +329,7 @@ fn home() -> Option<PathBuf> {
 pub const SCREEN: &str = "\
 Drive mode: LookPa will control this computer.
   - It moves the real mouse and presses real keys in whatever window is in front.
-  - Touch the mouse or any key and it stops at once and lets go of every key it holds.
+  - Click, scroll or press any key and it stops at once and lets go of every key it holds.
   - Press Esc twice to stop everything.
   - Before it sends, deletes or pays, it asks you first; no answer means no.
   - What is on your screen goes to the brain you connected to (see the line above).
