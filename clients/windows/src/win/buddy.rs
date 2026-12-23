@@ -33,6 +33,7 @@ use windows::core::{BOOL, w};
 use crate::buddy::{self, Base, IN_RECORDINGS_ENV, Look, Mood};
 use crate::hooks::{self, Pumped};
 use crate::raster::Canvas;
+use crate::win::ink::GdiFonts;
 
 const TICK_MS: u32 = 16;
 const TIMER_ID: usize = 1;
@@ -174,11 +175,19 @@ pub fn hide_for_capture() -> Result<Option<Hidden>, String> {
     Ok(Some(hidden))
 }
 
+struct Bubble {
+    said: buddy::Trouble,
+    dpi: u32,
+    right: Canvas,
+    left: Canvas,
+}
+
 struct State {
+    bubble: Option<Bubble>,
     hidden_for_capture: bool,
     shown: bool,
-    /// What is on screen: look, animation step, scale in percent.
-    drawn: Option<(Look, i64, u32)>,
+    /// What is on screen: look, animation step, scale, bubble side.
+    drawn: Option<(Look, i64, u32, Option<bool>)>,
     at: (i32, i32),
     ticks: u32,
 }
@@ -186,6 +195,7 @@ struct State {
 thread_local! {
     static STATE: RefCell<State> = const {
         RefCell::new(State {
+            bubble: None,
             hidden_for_capture: false,
             shown: false,
             drawn: None,
@@ -295,7 +305,7 @@ fn tick(hwnd: HWND, s: &mut State) {
         return;
     }
     let clock = now();
-    let Ok((look, t)) = mood().lock().map(|m| m.look(clock)) else {
+    let Ok(((look, t), said)) = mood().lock().map(|m| (m.look(clock), m.bubble(clock))) else {
         return;
     };
     // SAFETY: plain Win32 calls with valid out-parameters, on this thread's window.
@@ -318,9 +328,34 @@ fn tick(hwnd: HWND, s: &mut State) {
         let size = ((buddy::GRID_W * k).round() as i32, (buddy::GRID_H * k).round() as i32);
         let r = info.rcMonitor;
         let at = buddy::place((cursor.x, cursor.y), size, [r.left, r.top, r.right, r.bottom], k);
-        let key = (look, (clock * FPS) as i64, dpi);
+        // The bubble's text is drawn once, not on every tick.
+        if said.map(|said| (said, dpi)) != s.bubble.as_ref().map(|b| (b.said, b.dpi)) {
+            s.bubble = said.map(|said| Bubble {
+                said,
+                dpi,
+                right: buddy::draw_bubble(said, &GdiFonts, k, false),
+                left: buddy::draw_bubble(said, &GdiFonts, k, true),
+            });
+        }
+        let mut at = at;
+        let bubble = s.bubble.as_ref().map(|b| {
+            let w = b.right.w as i32;
+            let on_left = buddy::bubble_on_left(at.0, cursor.x, size.0, w, [r.left, r.top, r.right, r.bottom]);
+            if on_left {
+                at.0 -= w;
+                (&b.left, true)
+            } else {
+                (&b.right, false)
+            }
+        });
+        let key = (look, (clock * FPS) as i64, dpi, bubble.as_ref().map(|b| b.1));
         if s.drawn != Some(key) {
-            present(hwnd, &buddy::draw(look, t, clock, k), at);
+            let picture = buddy::draw(look, t, clock, k);
+            let picture = match &bubble {
+                Some((bubble, on_left)) => buddy::beside(&picture, bubble, *on_left),
+                None => picture,
+            };
+            present(hwnd, &picture, at);
             s.drawn = Some(key);
         } else if at != s.at {
             let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), at.0, at.1, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
@@ -346,7 +381,7 @@ fn tick(hwnd: HWND, s: &mut State) {
     }
 }
 
-unsafe fn present(hwnd: HWND, canvas: &Canvas, at: (i32, i32)) {
+pub(super) unsafe fn present(hwnd: HWND, canvas: &Canvas, at: (i32, i32)) {
     // SAFETY: a DIB section is made, filled, shown with UpdateLayeredWindow and deleted.
     unsafe {
         let screen = GetDC(None);

@@ -93,6 +93,27 @@ fn button(title: &str, rect: [i64; 4], enabled: bool) -> AxNode {
 }
 
 #[test]
+fn a_windows_session_asks_the_brain_to_remember_earlier_tasks() {
+    for (name, remembers) in [("lookpa-windows/0.3", true), ("lookpa-linux/0.3", false)] {
+        let (client_end, brain_end) = mem_pair();
+        let (backends, _handles) = fakes::backends(None);
+        let mut brain = Brain(brain_end);
+        brain.say("session.created", json!({"session": "s_1", "brain": "lookpa/0.2"}));
+        let mut c = Client::new(ClientConfig::new(name), client_end, backends);
+        c.start(Duration::from_secs(1)).unwrap();
+        brain.expect("session.create");
+        if remembers {
+            assert!(
+                brain.expect("memory.set")["text"]
+                    .as_str()
+                    .is_some_and(|t| !t.is_empty())
+            );
+        }
+        assert!(brain.idle());
+    }
+}
+
+#[test]
 fn frames_say_they_were_captured_after_the_inputs_before_them() {
     // The brain's settle counts a frame captured after a command's `at` as
     // showing that command, even when the frame beats the acknowledgement.
@@ -478,6 +499,7 @@ fn windows_private_session_announces_the_selected_display_before_the_first_frame
     c.start(T).unwrap();
     let create: SessionCreate = serde_json::from_value(brain.expect("session.create")).unwrap();
     assert_eq!(create.displays.iter().map(|d| d.id).collect::<Vec<_>>(), [7, 1, 3]);
+    brain.expect("memory.set");
     assert!(c.capture_once().unwrap());
     brain.expect("media");
     let meta = brain.expect("media.frame.meta");
@@ -561,6 +583,7 @@ fn each_capture_cycle_reads_the_live_display_layout() {
     let mut c = Client::new(cfg, client_end, backends);
     c.start(T).unwrap();
     brain.expect("session.create");
+    brain.expect("memory.set");
     assert!(c.capture_once().unwrap());
     brain.expect("media");
     assert_eq!(

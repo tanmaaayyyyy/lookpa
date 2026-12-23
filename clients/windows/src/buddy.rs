@@ -9,7 +9,7 @@ use lookpa_client_core::draw::{Pt, Rect};
 use lookpa_client_core::openmic::{Doing, MicState, OpenMicState};
 use lookpa_client_core::voice::VoiceState;
 
-use crate::raster::Canvas;
+use crate::raster::{Canvas, Fonts};
 
 pub const GRID_W: f64 = 90.0;
 pub const GRID_H: f64 = 92.0;
@@ -29,6 +29,32 @@ const PROBLEM_FOR: f64 = 4.0;
 /// Brain error codes that are not a problem with a task: a cough, an empty
 /// press, or speaking while it is still busy.
 const HARMLESS: [&str; 4] = ["audio", "audio_busy", "audio_empty", "busy"];
+
+/// What the bubble says: what went wrong, and what to do about it.
+pub type Trouble = (&'static str, &'static str);
+
+const MIC_GONE: Trouble = ("Microphone is gone", "Plug it in again");
+
+/// A brain error in a few words. Only these fixed texts are ever shown, never
+/// the error itself, which can carry paths or what a model wrote.
+pub fn trouble(code: &str, message: &str) -> Trouble {
+    let m = message.to_ascii_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| m.contains(w));
+    if has(&["signed out", "sign in", "not signed", "log in"]) {
+        ("Claude is signed out", "Sign in from the tray")
+    } else if has(&["usage limit", "rate limit", "quota"]) {
+        ("Usage limit reached", "Try again later")
+    } else {
+        match code {
+            "missing_key" => ("No API key set", "Add one, then restart"),
+            "timeout" => ("That took too long", "Ask again"),
+            "instant" => ("That command failed", "Ask again"),
+            "insert" => ("Couldn't type it in", "Click the box, try again"),
+            "task" => ("The task failed", "Ask again, or check log"),
+            _ => ("Something went wrong", "Check the log"),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Look {
@@ -72,6 +98,8 @@ pub struct Mood {
     base: Base,
     /// How the last task ended, not shown yet: Done or Problem.
     ending: Option<Look>,
+    /// What the last brain error was.
+    trouble: Option<Trouble>,
     /// Done or Problem being shown, and since when.
     flash: Option<(Look, f64)>,
     /// When the base last changed.
@@ -83,6 +111,7 @@ impl Default for Mood {
         Mood {
             base: Base::Idle,
             ending: None,
+            trouble: None,
             flash: None,
             since: 0.0,
         }
@@ -119,6 +148,8 @@ impl Mood {
                 return;
             }
             self.ending = Some(Look::Problem);
+            let message = rest.rsplit_once(" (").map_or(rest, |(m, _)| m);
+            self.trouble = Some(trouble(code.unwrap_or_default(), message));
         } else {
             // "task stopped: ..." alone is the user's own stop; a failure has
             // sent its error line first.
@@ -132,6 +163,15 @@ impl Mood {
     fn show_ending(&mut self, now: f64) {
         if let Some(look) = self.ending.take() {
             self.flash = Some((look, now));
+        }
+    }
+
+    /// What to say beside Buddy now: only while it shows a problem.
+    pub fn bubble(&self, now: f64) -> Option<Trouble> {
+        match (self.base, self.look(now).0) {
+            (Base::Lost, _) => Some(MIC_GONE),
+            (_, Look::Problem) => self.trouble,
+            _ => None,
         }
     }
 
@@ -171,7 +211,58 @@ pub fn place(cursor: (i32, i32), size: (i32, i32), monitor: [i32; 4], scale: f64
     )
 }
 
+/// Whether the bubble goes on Buddy's left: it stays on the side away from
+/// the pointer, unless that would leave the monitor.
+pub fn bubble_on_left(buddy_x: i32, cursor_x: i32, buddy_w: i32, bubble_w: i32, monitor: [i32; 4]) -> bool {
+    buddy_x < cursor_x || buddy_x + buddy_w + bubble_w > monitor[2]
+}
+
 // ------------------------------------------------------------------ drawing
+
+const BUBBLE: u32 = 0xFFE4_DFFF;
+const BUBBLE_TITLE: u32 = 0x4A1B_0CFF;
+const BUBBLE_HINT: u32 = 0x993C_1DFF;
+
+/// The error bubble, as tall as Buddy's picture, its tail toward Buddy.
+pub fn draw_bubble(said: Trouble, fonts: &dyn Fonts, k: f64, on_left: bool) -> Canvas {
+    let title = fonts.mask(said.0, 15.0 * k, 400.0 * k, true);
+    let hint = fonts.mask(said.1, 13.0 * k, 400.0 * k, false);
+    let (pad, tail) = (14.0 * k, 12.0 * k);
+    let card_w = title.w.max(hint.w) as f64 + 2.0 * pad;
+    let card_h = (title.h + hint.h) as f64 + 1.5 * pad;
+    let h = (GRID_H * k).round();
+    let mut c = Canvas::new((card_w + tail).ceil() as usize, h as usize);
+    let x = if on_left { 0.0 } else { tail };
+    let y = ((h - card_h) / 2.0).max(0.0);
+    c.fill_round_rect(Rect::new(x, y, card_w, card_h), 14.0 * k, BUBBLE);
+    let mid = y + card_h / 2.0;
+    let (tip, base) = if on_left {
+        (card_w + tail, card_w - 1.0)
+    } else {
+        (0.0, tail + 1.0)
+    };
+    c.fill_polygon(
+        &[(tip, mid + 4.0 * k), (base, mid - 7.0 * k), (base, mid + 7.0 * k)],
+        BUBBLE,
+    );
+    c.text(&title, x + pad, y + 0.75 * pad, BUBBLE_TITLE);
+    c.text(&hint, x + pad, y + 0.75 * pad + title.h as f64, BUBBLE_HINT);
+    c
+}
+
+/// Buddy and its bubble as one picture, so one window shows both and both are
+/// hidden from captures together.
+pub fn beside(buddy: &Canvas, bubble: &Canvas, on_left: bool) -> Canvas {
+    let mut out = Canvas::new(buddy.w + bubble.w, buddy.h.max(bubble.h));
+    let (buddy_x, bubble_x) = if on_left { (bubble.w, 0) } else { (0, buddy.w) };
+    for (src, x) in [(buddy, buddy_x), (bubble, bubble_x)] {
+        for row in 0..src.h {
+            let to = row * out.w + x;
+            out.px[to..to + src.w].copy_from_slice(&src.px[row * src.w..(row + 1) * src.w]);
+        }
+    }
+    out
+}
 
 const LAVENDER: u32 = 0xCDBB_FFFF;
 const CORAL: u32 = 0xFFB4_A8FF;
@@ -488,6 +579,58 @@ mod tests {
         let listening = draw(Look::Listening, 0.0, 0.0, 1.0);
         assert!(listening.px[50 * 90 + 15] >> 24 > 0, "the ring is outside the body");
         assert_eq!(idle.px[50 * 90 + 15], 0);
+    }
+
+    struct Blocks;
+    impl Fonts for Blocks {
+        fn measure(&self, text: &str, size: f64, _max_w: f64) -> (f64, f64) {
+            (text.len() as f64 * size / 2.0, size)
+        }
+        fn mask(&self, text: &str, size: f64, max_w: f64, _bold: bool) -> crate::raster::Mask {
+            let (w, h) = self.measure(text, size, max_w);
+            let (w, h) = (w as usize, h as usize);
+            crate::raster::Mask {
+                w,
+                h,
+                a: vec![255; w * h],
+            }
+        }
+    }
+
+    #[test]
+    fn a_problem_says_what_it_is_in_fixed_words_and_then_goes() {
+        let mut m = Mood::default();
+        assert_eq!(m.bubble(0.0), None);
+        m.note("brain: C:\\secret claude is signed out (task)", 0.0);
+        assert_eq!(m.bubble(1.0), Some(("Claude is signed out", "Sign in from the tray")));
+        assert_eq!(m.bubble(PROBLEM_FOR + 0.1), None);
+        m.note("brain: no key (missing_key)", 10.0);
+        assert_eq!(m.bubble(10.1).map(|t| t.0), Some("No API key set"));
+        m.note("task done: a", 20.0);
+        assert_eq!(m.bubble(20.1), None);
+        m.set_base(Base::Lost, 30.0);
+        assert_eq!(m.bubble(99.0), Some(MIC_GONE));
+        assert_eq!(trouble("new_code", "odd").0, "Something went wrong");
+    }
+
+    #[test]
+    fn the_bubble_sits_beside_buddy_on_the_side_away_from_the_pointer() {
+        let screen = [0, 0, 1920, 1080];
+        assert!(!bubble_on_left(114, 100, 90, 200, screen));
+        assert!(bubble_on_left(1700, 1680, 90, 200, screen), "no room on the right");
+        assert!(
+            bubble_on_left(1796, 1900, 90, 200, screen),
+            "Buddy is left of the pointer"
+        );
+        let buddy = draw(Look::Problem, 0.0, 0.0, 1.0);
+        for on_left in [false, true] {
+            let bubble = draw_bubble(MIC_GONE, &Blocks, 1.0, on_left);
+            let both = beside(&buddy, &bubble, on_left);
+            assert_eq!((both.w, both.h), (buddy.w + bubble.w, buddy.h));
+            let body_x = if on_left { bubble.w + 45 } else { 45 };
+            assert_eq!(both.px[30 * both.w + body_x], 0xFFFF_B4A8);
+            assert!(count(&both, 0xFFFF_E4DF) > 1000, "the card");
+        }
     }
 
     #[test]

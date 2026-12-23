@@ -39,6 +39,9 @@ pub struct ClientConfig {
     /// the owner proof and fails unless the brain proves the same token, so
     /// nothing is captured for a program that only holds the port.
     pub owner_token: Option<String>,
+    /// Ask the brain to keep this session's earlier tasks, so a follow-up
+    /// ("only one seat") is understood. On for Windows; nothing is saved to disk.
+    pub follow_ups: bool,
 }
 
 impl ClientConfig {
@@ -52,6 +55,7 @@ impl ClientConfig {
             platform: platform_of(client_name).map(str::to_string),
             live: false,
             owner_token: None,
+            follow_ups: platform_of(client_name) == Some("windows"),
         }
     }
 }
@@ -267,6 +271,17 @@ impl<T: Transport> Client<T> {
 
     /// Send `session.create` and wait for `session.created`.
     pub fn start(&mut self, timeout: Duration) -> Result<SessionCreated, String> {
+        let created = self.create_session(timeout)?;
+        if self.cfg.follow_ups {
+            // The brain keeps earlier tasks only while its memory text is set.
+            let text = "Follow-ups are on: a request may refer to an earlier task.".to_string();
+            self.send(ev::MEMORY_SET, &brain::MemorySet { text })?;
+        }
+        Ok(created)
+    }
+
+    /// `session.create`, up to the brain's `session.created`.
+    fn create_session(&mut self, timeout: Duration) -> Result<SessionCreated, String> {
         let mut modes = vec![Mode::DryRun];
         if self.cfg.mode != Mode::DryRun {
             modes.push(self.cfg.mode);

@@ -53,7 +53,7 @@ Set under Tray > Planner. New settings default to `claude-cli:sonnet`; an existi
 ## What is sent where
 
 - **Voice (push to talk, hands-free)**: transcribed on this PC (parakeet:v3). Audio does not leave it. Live mode is the exception.
-- **Screen**: each planner turn sends a screenshot (Background: only the chosen window) and your task text to the planner's company: Anthropic for `claude-cli`, OpenAI for `chatgpt`, and so on. Nothing is sent while idle.
+- **Screen**: each planner turn sends a screenshot (Background: only the chosen window) and your task text to the planner's company: Anthropic for `claude-cli`, OpenAI for `chatgpt`, and so on. Your last few requests and how they ended go with the next one (kept in memory only, cleared on Stop or a mode change). Nothing is sent while idle.
 - **Claude sign-in**: only the official `claude` program touches it. LookPa never reads it.
 - **Local**: settings, logs, saved routines.
 

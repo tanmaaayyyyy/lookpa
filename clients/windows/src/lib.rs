@@ -30,6 +30,7 @@
 //! (checked from a Mac with `make check-windows`).
 
 pub mod background;
+pub mod bar;
 pub mod brain;
 pub mod buddy;
 pub mod frame;
@@ -82,6 +83,7 @@ pub fn disclosure(a: &Args) -> String {
     };
     format!(
         "LookPa is sharing {what} with the brain at {} until this run ends.{voice} \
+         Your last few requests and how they ended go with each new one until then. \
          Windows draws a yellow border around what is shared. Press Esc twice to stop everything. \
          Esc twice may not reach LookPa while a window running as administrator has focus; \
          click another window first, or close this terminal to stop.",

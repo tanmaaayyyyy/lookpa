@@ -525,7 +525,7 @@ unsafe fn present(w: &MonitorWindow, canvas: &Canvas) {
 
 /// GDI text: measured and drawn white on black into a DIB, the green channel
 /// is the coverage.
-struct GdiFonts;
+pub(crate) struct GdiFonts;
 
 impl GdiFonts {
     unsafe fn font(size: f64, bold: bool) -> windows::Win32::Graphics::Gdi::HFONT {

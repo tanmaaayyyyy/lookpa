@@ -524,6 +524,39 @@ mod live {
         assert!(seen < 100, "Buddy was captured: {seen}");
     }
 
+    /// The top bar's red microphone badge is in no capture.
+    /// `cargo test -p lookpa-windows --lib the_bar_is_not -- --ignored`
+    #[test]
+    #[ignore = "needs a signed-in desktop, and shows a window on it"]
+    fn the_bar_is_not_captured() {
+        crate::win::init().unwrap();
+        let badge = crate::win::overlay::Badge::start("Right Ctrl");
+        std::thread::sleep(Duration::from_millis(300));
+        badge.show(lookpa_client_core::voice::VoiceState::Listening { level: 5 });
+        std::thread::sleep(Duration::from_millis(500));
+        let at = crate::win::overlay::rect().unwrap();
+        assert!(at[2] - at[0] > 300, "the bar is on screen: {at:?}");
+        let mut capture = WinCapture::new(None).unwrap();
+        let display = 1 + capture
+            .monitors
+            .iter()
+            .position(|m| m.rect[0] == 0 && m.rect[1] == 0)
+            .unwrap() as u32;
+        let (img, monitor) = capture.monitor_stream(display).unwrap();
+        let mut red = 0;
+        for y in at[1]..at[3] {
+            for x in at[0]..at[2] {
+                let i = ((y - monitor[1]) as usize * img.width as usize + (x - monitor[0]) as usize) * 4;
+                let near = |v: u8, want: u8| v.abs_diff(want) <= 4;
+                if near(img.data[i], 0x3E) && near(img.data[i + 1], 0x36) && near(img.data[i + 2], 0xD9) {
+                    red += 1;
+                }
+            }
+        }
+        println!("{red} of the badge's pixels in a plain capture");
+        assert!(red < 100, "the bar was captured: {red}");
+    }
+
     /// On a real desktop: Buddy visible to recorders is in a plain capture and
     /// in none of ours. Shows Buddy by the pointer for a few seconds; reads
     /// only the pixels under it and saves nothing.
