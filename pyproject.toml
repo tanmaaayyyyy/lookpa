@@ -5,13 +5,12 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "lookpa"
 version = "0.3.0"
-description = "Open-source, model-agnostic voice-and-screen computer-use agent for macOS, with an experimental Windows CLI"
+description = "Voice-first computer-use agent for Windows, built on the open-source project Freefall"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
-authors = [{ name = "Freefall contributors" }]
+authors = [{ name = "Freefall contributors" }, { name = "Tanmay Jain" }]
 classifiers = [
-  "Operating System :: MacOS :: MacOS X",
   "Operating System :: Microsoft :: Windows",
   "Programming Language :: Python :: 3",
   "License :: OSI Approved :: MIT License",

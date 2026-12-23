@@ -1,4 +1,4 @@
-"""Everyday spoken requests, first try, with a stub model (docs/bench-everyday.md).
+"""Everyday spoken requests, first try, with a stub model.
 
 Each request is spoken the way the app sends an on-device transcript
 (`input.text.append`, spoken), to a real brain session over a real
@@ -8,7 +8,7 @@ network call fails the test. A case passes when its check finds the Mac in
 the right state after the first try.
 
 RECORDED is the result we last measured. A case that starts passing or
-failing fails this test until RECORDED and docs/bench-everyday.md say so.
+failing fails this test until RECORDED says so.
 """
 
 from __future__ import annotations
@@ -113,14 +113,18 @@ async def run_case(case: Case, monkeypatch, timeout: float = 20.0) -> tuple[Fake
             async def loop() -> None:
                 """Act as the Mac until the task ends: answer every command, then show the screen."""
                 nonlocal state
+                ended = None
                 while s.job is None:
                     await asyncio.sleep(0.01)
                 while True:
                     try:
                         raw = await asyncio.wait_for(ws.recv(), 0.05)
                     except TimeoutError:
+                        # The last task.updated can arrive after the job ends.
                         if s.job.done():
-                            return
+                            ended = ended or now()
+                            if state not in ("none", "active") or now() - ended > 2:
+                                return
                         continue
                     if isinstance(raw, bytes):
                         continue
@@ -164,7 +168,7 @@ def test_everyday_request_first_try(case, monkeypatch):
     print(f"\n{case.id}: {'correct' if why is None else 'wrong: ' + why} | lines {mac.lines} | {outcome}")
     MEASURED[case.id] = why is None
     assert (why is None) == RECORDED[case.id], (
-        f"{case.id} is now {'correct' if why is None else 'wrong'} ({why}); update RECORDED and docs/bench-everyday.md"
+        f"{case.id} is now {'correct' if why is None else 'wrong'} ({why}); update RECORDED"
     )
 
 

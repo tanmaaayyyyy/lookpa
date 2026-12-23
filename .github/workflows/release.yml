@@ -14,9 +14,10 @@
 # identity is the one Developer ID Application certificate in the .p12.
 name: Release
 
+# LookPa: off for tags until its first installer has been tested. Started by
+# hand only, and on a v* tag.
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read

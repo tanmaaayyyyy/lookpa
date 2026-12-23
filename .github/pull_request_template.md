@@ -9,12 +9,12 @@
 
 ## How it was tested
 
-<!-- What you ran and on which platform (macOS / Windows / Linux).
+<!-- What you ran and on which platform (Windows version, or macOS / Linux).
      Note anything you could not test. CI runs the same checks. -->
 
 ## Checklist
 
-- [ ] `make ci` passes on my machine (CI runs the same checks; see CONTRIBUTING.md).
+- [ ] The Python and Rust tests pass on my machine (see CONTRIBUTING.md).
 - [ ] Tests cover the change, offline: fake provider, synthetic frames, no network, no real input.
 - [ ] No new dependency, or it is pinned to an exact version and the reason is in the PR.
 - [ ] No new network endpoint, telemetry or hosted service; anything local listens on loopback only.

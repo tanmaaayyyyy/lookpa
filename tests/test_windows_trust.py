@@ -259,14 +259,14 @@ def test_path_issue_names_the_principal(monkeypatch, tmp_path):
 
 def test_windows_child_env_keeps_the_profile_and_drops_keys(windows):
     env = {
-        "USERPROFILE": r"C:\Users\me",
-        "AppData": r"C:\Users\me\AppData\Roaming",
-        "LOCALAPPDATA": r"C:\Users\me\AppData\Local",
+        "USERPROFILE": r"C:\Users\runneradmin",
+        "AppData": r"C:\Users\runneradmin\AppData\Roaming",
+        "LOCALAPPDATA": r"C:\Users\runneradmin\AppData\Local",
         "SystemRoot": r"C:\Windows",
         "PATHEXT": ".COM;.EXE",
         "TEMP": r"C:\Temp",
         "HTTPS_PROXY": "http://proxy:8080",
-        "CODEX_HOME": r"C:\Users\me\.codex",
+        "CODEX_HOME": r"C:\Users\runneradmin\.codex",
         "OPENAI_API_KEY": "sk-secret",
         "ANTHROPIC_API_KEY": "sk-ant",
         "GEMINI_API_KEY": "g",

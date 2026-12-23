@@ -1,8 +1,8 @@
-# The merge gate. Every pull request and every push to main runs the same
-# checks as `make ci` (CONTRIBUTING.md), one job per part, so each job name is
-# a short, stable required check: lint, schema, python-*, rust-*, linux-e2e,
-# swift, install, gitleaks, audit, workflows, leak-scan, dependency-review.
-# Read-only token, no secrets, no pull_request_target, actions pinned by commit.
+# Runs on every pull request and every push to main: the Windows and Python
+# checks, plus the ones that only read the code. The Mac and Linux code is
+# inherited from Freefall and untested here, so it has no jobs. `msi` runs only
+# when started by hand. Read-only token, no secrets, no pull_request_target,
+# actions pinned by commit.
 name: CI
 
 on:
@@ -62,8 +62,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: macos, os: macos-latest }
-          - { name: ubuntu, os: ubuntu-latest }
           - { name: windows, os: windows-latest }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -72,9 +70,6 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
-      - name: Tests with coverage (floor on macOS)
-        if: runner.os != 'Windows'
-        run: make ci-python
       # The Makefile uses .venv/bin; Windows runs the same install and tests.
       # Tests that cannot pass on Windows yet are skipped one by one in tests/conftest.py.
       - name: Tests (Windows)
@@ -91,8 +86,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: macos, os: macos-latest }
-          - { name: ubuntu, os: ubuntu-latest }
           - { name: windows, os: windows-latest }
     defaults:
       run:
@@ -108,9 +101,6 @@ jobs:
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy --no-self-update
           rustup target add x86_64-pc-windows-msvc --toolchain "$RUST_TOOLCHAIN"
-      - name: Clippy (warnings are errors) and every client test, end to end with the real brain
-        if: runner.os != 'Windows'
-        run: make ci-rust
       - name: Clippy and client tests (Windows)
         if: runner.os == 'Windows'
         run: |
@@ -136,75 +126,6 @@ jobs:
             echo "== $t"
             e2e --exact "$t" --test-threads=1 --nocapture
           done
-
-  # The Linux client's real backends against a virtual display, and the
-  # AppImage build (never uploaded). Linux only, so no make target.
-  linux-e2e:
-    name: linux-e2e
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
-        with:
-          python-version: "3.12"
-      - name: System packages (virtual display, accessibility bus, GTK, PipeWire headers)
-        run: |
-          # Nothing comes from the runner's preinstalled packages.microsoft.com
-          # source; drop it so an outage there cannot fail apt-get update.
-          { grep -rls 'packages\.microsoft\.com' /etc/apt/sources.list.d || true; } | xargs -r sudo rm -f
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb at-spi2-core dbus dbus-x11 \
-            python3-gi gir1.2-gtk-3.0 libpipewire-0.3-dev clang
-      - name: Install the brain for the client run
-        run: |
-          python -m pip install --disable-pip-version-check -e ".[dev]"
-          echo "LOOKPA_PYTHON=$(python -c 'import sys; print(sys.executable)')" >> "$GITHUB_ENV"
-      - name: Rust toolchain (pinned)
-        run: |
-          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
-          rustup default "$RUST_TOOLCHAIN"
-      - name: Real X11 and AT-SPI backends against Xvfb and two GTK windows
-        run: clients/linux/scripts/e2e.sh
-      - name: Wayland capture build (PipeWire)
-        run: cargo build --locked --manifest-path clients/Cargo.toml -p lookpa-linux --features pipewire
-      - name: AppImage with the bundled brain (built, never uploaded)
-        run: clients/linux/packaging/build-appimage.sh
-
-  swift:
-    name: swift
-    runs-on: macos-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Toolchain
-        run: |
-          sw_vers
-          swift --version
-      - name: swift build and swift test
-        run: make ci-swift
-
-  # A clean Mac, the way a user starts: one command, then the doctor. CI only:
-  # it writes the app's settings, so `make ci` never runs it on a dev machine.
-  install:
-    name: install
-    runs-on: macos-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
-        with:
-          python-version: "3.12"
-      - name: One-command install (brain and LookPa.app, debug build)
-        run: scripts/install.sh --debug
-      - name: Doctor runs
-        run: make doctor
 
   gitleaks:
     name: gitleaks
@@ -286,6 +207,7 @@ jobs:
   # menu entry, the installed brain) and removed (check-msi.ps1).
   msi:
     name: msi
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 30
     steps:

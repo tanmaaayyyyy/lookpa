@@ -17,7 +17,6 @@ help:
 	@echo "make dmg         dist/LookPa.dmg with the brain inside (scripts/build_dmg.sh)"
 	@echo "make dmg-check   mount it and prove the app runs its bundled brain (scripts/check_dmg.sh)"
 	@echo "make bench-speed end of speech to feedback, first action and written answer, offline (scripts/bench_speed.py)"
-	@echo "make bench-report  BENCHMARKS.md from the raw runs in benchmarks/ (scripts/bench_report.py)"
 	@echo "make test        Python tests and Swift tests"
 	@echo "make test-all    brain, macOS, Windows and Linux clients, protocol (clients/MONOREPO.md)"
 	@echo "make check-windows  type-check the real Windows backends from any OS (rustup target add x86_64-pc-windows-msvc)"
@@ -302,8 +301,4 @@ ci-conflicts:
 bench-speed: venv
 	$(PY) scripts/bench_speed.py $(ARGS)
 
-# BENCHMARKS.md, rendered from the raw runs in benchmarks/ (never edit it by hand).
-.PHONY: bench-report
-bench-report: venv
-	$(PY) scripts/bench_report.py
 
