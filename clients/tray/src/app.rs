@@ -27,6 +27,7 @@ const ID_TOGGLE: u32 = 1;
 const ID_SIGN_IN: u32 = 2;
 const ID_LOG: u32 = 3;
 const ID_QUIT: u32 = 4;
+const ID_BUDDY_REC: u32 = 5;
 const ID_DRIVE: u32 = 10;
 const ID_GUIDE: u32 = 11;
 const ID_PUSH: u32 = 20;
@@ -287,6 +288,12 @@ impl App {
             keys.item(ID_HOTKEY_BASE + i as u32, &hotkey::describe(k), s.hotkey == *k, true);
         }
         m.submenu("Start/stop hotkey", keys);
+        m.item(
+            ID_BUDDY_REC,
+            "Show Buddy in recordings (for filming)",
+            s.buddy_in_recordings,
+            true,
+        );
         m.separator();
         m.item(ID_SIGN_IN, "Sign in with Claude", false, true);
         m.item(ID_LOG, "Open log", false, true);
@@ -319,6 +326,10 @@ impl App {
                 self.stop();
                 // SAFETY: ends our own message loop.
                 unsafe { PostQuitMessage(0) };
+            }
+            ID_BUDDY_REC => {
+                self.settings.buddy_in_recordings = !self.settings.buddy_in_recordings;
+                self.save();
             }
             ID_GUIDE => {
                 self.settings.mode = Mode::Guide;

@@ -18,6 +18,8 @@
 //! - overlay: a transparent click-through window per monitor for the brain's
 //!   drawings, and an on-screen Stop button; both outside screen capture
 //!   ([`raster`], `win::ink`, `win::stopbtn`). `draw` is advertised only if it started.
+//! - Buddy ([`buddy`], `win::buddy`): a companion that follows the pointer
+//!   beside the voice badge, outside screen capture unless asked for.
 //! - hands-free (`--hands-free`) and Live (`--live`): the same microphone kept
 //!   open, Ctrl+Shift+F9 to mute, Live's voice through WASAPI (`win::speaker`).
 //! - push to talk (`--voice`): the talk key from the same hook ([`talk`]),
@@ -29,6 +31,7 @@
 
 pub mod background;
 pub mod brain;
+pub mod buddy;
 pub mod frame;
 pub mod hooks;
 pub mod keys;
@@ -267,6 +270,12 @@ fn real(a: &Args, owner_token: Option<String>, output: impl FnMut(String)) -> Re
     let badge = key.as_ref().map(|k| Rc::new(win::overlay::Badge::start(&k.name)));
     let question: Rc<RefCell<talk::Question>> = Rc::default();
     let mut asker: Option<Box<dyn lookpa_client_core::safety::Asker>> = None;
+    // Buddy learns how a task ended from the same lines the console shows.
+    let mut output = output;
+    let output = move |line: String| {
+        win::buddy::note(&line);
+        output(line)
+    };
     let confirm = match (&key, &badge) {
         (Some(k), Some(b)) if open_mic => {
             monitor.watch_mute();

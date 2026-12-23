@@ -169,6 +169,30 @@ impl Canvas {
         self.paint(bb, color, |p| Self::ellipse_sd(&r, p).abs() - width / 2.0);
     }
 
+    /// Fill the closed shape through `pts` (even-odd), anti-aliased.
+    pub fn fill_polygon(&mut self, pts: &[Pt], color: u32) {
+        if pts.len() < 3 {
+            return;
+        }
+        let edges: Vec<Seg> = (0..pts.len()).map(|i| (pts[i], pts[(i + 1) % pts.len()])).collect();
+        let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+        for p in pts {
+            x0 = x0.min(p.0);
+            y0 = y0.min(p.1);
+            x1 = x1.max(p.0);
+            y1 = y1.max(p.1);
+        }
+        let bb = Rect::new(x0 - 1.0, y0 - 1.0, x1 - x0 + 2.0, y1 - y0 + 2.0);
+        self.paint(bb, color, |p| {
+            let near = edges.iter().map(|s| seg_dist(p, s)).fold(f64::MAX, f64::min);
+            let crossings = edges
+                .iter()
+                .filter(|(a, b)| (a.1 > p.1) != (b.1 > p.1) && p.0 < a.0 + (p.1 - a.1) / (b.1 - a.1) * (b.0 - a.0))
+                .count();
+            if crossings % 2 == 1 { -near } else { near }
+        });
+    }
+
     /// Text coverage `m` at (x, y) in `color`.
     pub fn text(&mut self, m: &Mask, x: f64, y: f64, color: u32) {
         let (ox, oy) = (x.round() as i64, y.round() as i64);

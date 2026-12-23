@@ -5,6 +5,8 @@
 //! It is click-through, never takes focus, and is excluded from screen
 //! capture (WDA_EXCLUDEFROMCAPTURE), so the brain never sees it. It runs
 //! on a thread of its own with its own message loop.
+//!
+//! The badge brings Buddy (`win::buddy`) with it and passes it the states.
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicIsize, Ordering};
@@ -27,6 +29,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::w;
 
+use super::buddy::{self, Buddy};
+use crate::buddy::{open_base, voice_base};
 use crate::hooks::{self, Pumped};
 
 /// The narrowest bar; longer texts widen it.
@@ -72,6 +76,7 @@ pub struct Badge {
     key_name: String,
     /// "LIVE, MIC ON" in the open-microphone modes: questions keep saying it.
     open: RefCell<String>,
+    _buddy: Buddy,
 }
 
 impl Badge {
@@ -87,6 +92,7 @@ impl Badge {
         Badge {
             key_name: key_name.to_string(),
             open: RefCell::default(),
+            _buddy: Buddy::start(),
         }
     }
 
@@ -98,6 +104,7 @@ impl Badge {
     }
 
     pub fn show(&self, state: VoiceState) {
+        buddy::set_base(voice_base(state));
         let mut next = state.label(&self.key_name).map(|t| (t, colour(state)));
         if state == VoiceState::Working
             && let Ok(h) = heard().lock()
@@ -114,6 +121,7 @@ impl Badge {
     /// The open-microphone modes: red while Live streams, dark green while the
     /// microphone is open, grey when it is off.
     pub fn show_open(&self, state: &OpenMicState, mute_key: &str) {
+        buddy::set_base(open_base(state));
         let fill = match (&state.live, state.mic_open()) {
             (Some(_), _) => rgb(0xB71C1C),
             (None, true) if state.doing == Doing::Working => rgb(0x1E4D8C),

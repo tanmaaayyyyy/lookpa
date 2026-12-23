@@ -56,6 +56,8 @@ pub struct Settings {
     pub planner: String,
     pub hotkey: String,
     pub port: u16,
+    /// Let screen recorders see Buddy, for filming. Off unless ticked.
+    pub buddy_in_recordings: bool,
 }
 
 impl Default for Settings {
@@ -68,6 +70,7 @@ impl Default for Settings {
             planner: DEFAULT_PLANNER.into(),
             hotkey: DEFAULT_HOTKEY.into(),
             port: DEFAULT_PORT,
+            buddy_in_recordings: false,
         }
     }
 }
@@ -185,6 +188,7 @@ mod tests {
             planner: "claude-cli:sonnet".into(),
             hotkey: "ctrl+shift+f7".into(),
             port: 8801,
+            buddy_in_recordings: true,
         };
         save(&path, &s).unwrap();
         assert_eq!(load(&path), (s, None));
@@ -211,6 +215,7 @@ mod tests {
         assert_eq!(s.port, DEFAULT_PORT);
         assert_eq!(s.listen, Listen::PushToTalk, "no open microphone unless chosen");
         assert_eq!(s.hotkey, DEFAULT_HOTKEY);
+        assert!(!s.buddy_in_recordings, "off unless chosen");
     }
 
     #[test]

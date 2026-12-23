@@ -186,10 +186,19 @@ pub fn open_sign_in_console() -> Result<(), String> {
         .map_err(|e| format!("could not open a console: {e}"))
 }
 
-fn spawn_hidden(program: &Path, args: &[String], log: &Path) -> Result<Child, String> {
+/// `env` is set on the child; a None value is removed, so that a variable left
+/// in the user's own environment cannot turn anything on.
+fn spawn_hidden(program: &Path, args: &[String], env: &[(&str, Option<&str>)], log: &Path) -> Result<Child, String> {
     let out = File::create(log).map_err(|e| format!("could not write {}: {e}", log.display()))?;
     let err = out.try_clone().map_err(|e| e.to_string())?;
-    Command::new(program)
+    let mut command = Command::new(program);
+    for (name, value) in env {
+        match value {
+            Some(v) => command.env(name, v),
+            None => command.env_remove(name),
+        };
+    }
+    command
         .args(args)
         .env("PYTHONUNBUFFERED", "1")
         .env("PYTHONIOENCODING", "utf-8")
@@ -266,7 +275,7 @@ pub fn start(plan: &StartPlan, logs: &Logs, cancel: &AtomicBool) -> Result<Runni
     }
     std::fs::create_dir_all(&logs.dir).map_err(|e| format!("could not create {}: {e}", logs.dir.display()))?;
 
-    let mut brain = spawn_hidden(&resolve_python(), &cmdline::brain_args(s), &logs.brain)?;
+    let mut brain = spawn_hidden(&resolve_python(), &cmdline::brain_args(s), &[], &logs.brain)?;
     if let Err(e) = wait_ready(
         &mut brain,
         "The brain",
@@ -278,7 +287,9 @@ pub fn start(plan: &StartPlan, logs: &Logs, cancel: &AtomicBool) -> Result<Runni
         kill_tree(&mut brain);
         return Err(e);
     }
-    let mut client = match spawn_hidden(&client_exe, &client_args, &logs.client) {
+    let buddy = s.buddy_in_recordings.then_some("1");
+    let env = [("LOOKPA_BUDDY_IN_RECORDINGS", buddy)];
+    let mut client = match spawn_hidden(&client_exe, &client_args, &env, &logs.client) {
         Ok(c) => c,
         Err(e) => {
             kill_tree(&mut brain);

@@ -8,6 +8,7 @@
 //! capture border around what is being shared for the whole run: the
 //! system's own live indicator, next to the client's disclosure line.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -34,6 +35,7 @@ use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemIntero
 use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
 use windows::core::{BOOL, Interface};
 
+use super::buddy;
 use super::jpeg::Jpeg;
 use super::probe;
 use crate::frame::{self, Bgra, Layer};
@@ -320,6 +322,41 @@ impl WinCapture {
         Ok((img, m.rect))
     }
 
+    /// A frame from a session opened just now, so it cannot be one that was
+    /// composed earlier (the cached stream may hold such a frame).
+    fn fresh_monitor_image(&mut self, display: u32) -> Result<(Bgra, [i32; 4]), String> {
+        self.refresh_layout();
+        let m = *self
+            .monitors
+            .get(display.wrapping_sub(1) as usize)
+            .ok_or("capture: unknown display")?;
+        // SAFETY: a monitor handle from EnumDisplayMonitors.
+        let item: GraphicsCaptureItem =
+            unsafe { Self::interop()?.CreateForMonitor(m.handle) }.map_err(err("monitor item"))?;
+        let mut stream = Stream::open(&self.d3d, item)?;
+        let img = stream.latest(&self.d3d)?.clone();
+        Ok((img, m.rect))
+    }
+
+    /// The whole monitor, without Buddy on it even when recorders may see it.
+    fn monitor_image(&mut self, display: u32) -> Result<(Cow<'_, Bgra>, [i32; 4]), String> {
+        if buddy::capturable() {
+            // The long-lived session stays open here too: it keeps Windows'
+            // capture border on screen for the whole run.
+            self.monitor_stream(display)?;
+        }
+        match buddy::hide_for_capture()? {
+            // `_hidden` keeps it off the screen until the frame is read.
+            Some(_hidden) => {
+                let (img, rect) = self.fresh_monitor_image(display)?;
+                Ok((Cow::Owned(img), rect))
+            }
+            None => self
+                .monitor_stream(display)
+                .map(|(img, rect)| (Cow::Borrowed(img), rect)),
+        }
+    }
+
     fn window_image(&mut self, hwnd: isize) -> Result<&Bgra, String> {
         if !self.streams.contains_key(&hwnd) {
             // SAFETY: a top-level window handle of the bound target, checked by the caller.
@@ -389,8 +426,8 @@ impl Capture for WinCapture {
     fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String> {
         let Some(keep) = &plan.keep else {
             // Full screen: the monitor, cropped to the plan's region.
-            let (img, rect) = self.monitor_stream(display)?;
-            let img = frame::crop(img, [rect[0] as f64, rect[1] as f64], plan.region)?;
+            let (img, rect) = self.monitor_image(display)?;
+            let img = frame::crop(&img, [rect[0] as f64, rect[1] as f64], plan.region)?;
             return self.encode(img, None);
         };
         // Private mode: only the bound instance's own windows, each from its
@@ -443,5 +480,80 @@ impl Capture for WinCapture {
             .collect();
         let img = frame::composite(plan.region, &layers);
         self.encode(img, Some(target))
+    }
+}
+
+#[cfg(test)]
+mod live {
+    use super::*;
+
+    /// Pixels of Buddy's lavender inside its window's rectangle.
+    fn lavender(img: &Bgra, monitor: [i32; 4], buddy_at: [i32; 4]) -> usize {
+        let mut n = 0;
+        for y in buddy_at[1].max(monitor[1])..buddy_at[3].min(monitor[3]) {
+            for x in buddy_at[0].max(monitor[0])..buddy_at[2].min(monitor[2]) {
+                let i = ((y - monitor[1]) as usize * img.width as usize + (x - monitor[0]) as usize) * 4;
+                let near = |v: u8, want: u8| v.abs_diff(want) <= 6;
+                if near(img.data[i], 0xFF) && near(img.data[i + 1], 0xBB) && near(img.data[i + 2], 0xCD) {
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+
+    /// The default, recordings off: a plain capture has no Buddy.
+    /// `cargo test -p lookpa-windows --lib by_default -- --ignored`
+    #[test]
+    #[ignore = "needs a signed-in desktop, and shows a window on it"]
+    fn by_default_no_capture_sees_buddy() {
+        crate::win::init().unwrap();
+        let _buddy = buddy::Buddy::start();
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!buddy::capturable(), "Windows left it out of capture");
+        let mut capture = WinCapture::new(None).unwrap();
+        let at = buddy::rect().unwrap();
+        let display = 1 + capture
+            .monitors
+            .iter()
+            .position(|m| at[0] >= m.rect[0] && at[0] < m.rect[2] && at[1] >= m.rect[1] && at[1] < m.rect[3])
+            .unwrap() as u32;
+        let (img, monitor) = capture.monitor_stream(display).unwrap();
+        let seen = lavender(img, monitor, at);
+        println!("default: {seen} of Buddy's pixels in a plain capture");
+        assert!(seen < 100, "Buddy was captured: {seen}");
+    }
+
+    /// On a real desktop: Buddy visible to recorders is in a plain capture and
+    /// in none of ours. Shows Buddy by the pointer for a few seconds; reads
+    /// only the pixels under it and saves nothing.
+    /// `cargo test -p lookpa-windows --lib buddy_is_never -- --ignored`
+    #[test]
+    #[ignore = "needs a signed-in desktop, and shows a window on it"]
+    fn buddy_is_never_in_our_own_captures() {
+        // SAFETY: an ignored test run on its own; nothing else reads the environment meanwhile.
+        unsafe { std::env::set_var(crate::buddy::IN_RECORDINGS_ENV, "1") };
+        crate::win::init().unwrap();
+        let _buddy = buddy::Buddy::start();
+        std::thread::sleep(Duration::from_millis(500));
+        let mut capture = WinCapture::new(None).unwrap();
+        let at = buddy::rect().unwrap();
+        let display = 1 + capture
+            .monitors
+            .iter()
+            .position(|m| at[0] >= m.rect[0] && at[0] < m.rect[2] && at[1] >= m.rect[1] && at[1] < m.rect[3])
+            .unwrap() as u32;
+        let (img, monitor) = capture.monitor_stream(display).unwrap();
+        let visible = lavender(img, monitor, at);
+        assert!(visible > 500, "the control capture must see Buddy: {visible}");
+        let mut worst = 0;
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(60));
+            let at = buddy::rect().unwrap();
+            let (img, monitor) = capture.monitor_image(display).unwrap();
+            worst = worst.max(lavender(&img, monitor, at));
+        }
+        println!("Buddy's pixels: {visible} in a plain capture, at most {worst} in 40 of ours");
+        assert!(worst < visible / 20, "Buddy was captured: {worst}");
     }
 }
