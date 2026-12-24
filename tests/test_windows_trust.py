@@ -187,7 +187,9 @@ def test_find_codex_picks_the_native_exe_from_the_npm_prefix(tmp_path, windows):
     exe = make_npm(home / "AppData" / "Roaming" / "npm", arch=wt._arch())
     assert chatgpt.find_codex(None, env={"PATH": ""}, home=home) == str(exe)
     # The same install reached through PATH (a custom npm prefix).
-    assert chatgpt.find_codex(None, env={"PATH": str(home / "AppData" / "Roaming" / "npm")}, home=tmp_path / "x") == str(exe)
+    assert chatgpt.find_codex(
+        None, env={"PATH": str(home / "AppData" / "Roaming" / "npm")}, home=tmp_path / "x"
+    ) == str(exe)
 
 
 def test_explicit_codex_cmd_means_its_native_exe(tmp_path, windows):
@@ -247,7 +249,6 @@ def test_an_unreadable_acl_trusts_nothing(tmp_path, monkeypatch, windows):
     prefix = tmp_path / "npm"
     make_npm(prefix, arch=wt._arch())
     assert chatgpt.find_codex(None, env={"PATH": str(prefix)}, home=tmp_path / "x") is None
-
 
 
 def test_path_issue_names_the_principal(monkeypatch, tmp_path):
@@ -323,7 +324,9 @@ def test_claude_npm_install_means_its_native_exe(tmp_path, windows):
     exe = make_claude_npm(home / "AppData" / "Roaming" / "npm")
     assert accounts.find(cli("claude"), env={"PATH": ""}, home=home) == str(exe)
     chain = wt.npm_native(home / "AppData" / "Roaming" / "npm", "claude")[1]
-    assert chain[-1] == home / "AppData" / "Roaming" / "npm" and len(chain) == 5  # bin, claude-code, @anthropic-ai, node_modules, prefix
+    assert (
+        chain[-1] == home / "AppData" / "Roaming" / "npm" and len(chain) == 5
+    )  # bin, claude-code, @anthropic-ai, node_modules, prefix
 
 
 def test_claude_native_installer_and_agy_install_script_are_found(tmp_path, windows):

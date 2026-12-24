@@ -397,6 +397,8 @@ def test_an_unknown_focus_denial_in_background_is_recoverable():
 def test_a_click_outside_the_shared_window_is_recoverable():
     assert recoverable("off_target_window", "background") == RECOVERY_HINTS["off_target_window"]
     assert recoverable("off_target_window", "drive") is None
+
+
 def test_drive_uses_the_display_name_reported_for_an_opened_app(monkeypatch):
     as_brain_host(monkeypatch, "macos")
     seen = []

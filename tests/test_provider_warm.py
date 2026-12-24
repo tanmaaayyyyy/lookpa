@@ -22,7 +22,9 @@ from lookpa.providers import chatgpt
 from lookpa.server import Hub
 from lookpa.server import session as session_mod
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the Codex stub runs by shebang; on Windows LookPa only starts a native codex.exe")
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32", reason="the Codex stub runs by shebang; on Windows LookPa only starts a native codex.exe"
+)
 
 
 @pytest.fixture

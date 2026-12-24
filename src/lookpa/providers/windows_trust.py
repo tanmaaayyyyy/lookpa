@@ -237,7 +237,9 @@ if available():  # pragma: no cover - exercised on Windows only
             name = ctypes.create_unicode_buffer(256)
             dom = ctypes.create_unicode_buffer(256)
             n, d, use = wintypes.DWORD(256), wintypes.DWORD(256), ctypes.c_int()
-            if not _advapi.LookupAccountSidW(None, psid, name, ctypes.byref(n), dom, ctypes.byref(d), ctypes.byref(use)):
+            if not _advapi.LookupAccountSidW(
+                None, psid, name, ctypes.byref(n), dom, ctypes.byref(d), ctypes.byref(use)
+            ):
                 return sid
             return f"{dom.value}\\{name.value}" if dom.value else name.value
         finally:

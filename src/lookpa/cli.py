@@ -1537,7 +1537,9 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
     d.set_defaults(func=cmd_doctor)
 
-    cl = sub.add_parser("claude-login", help="sign in to your Claude plan (official `claude auth login`) to use claude-cli:")
+    cl = sub.add_parser(
+        "claude-login", help="sign in to your Claude plan (official `claude auth login`) to use claude-cli:"
+    )
     cl.set_defaults(func=cmd_claude_login)
 
     m = sub.add_parser("models", help="list a provider's public models (OpenRouter, Vercel AI Gateway); no key is sent")

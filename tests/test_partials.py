@@ -95,7 +95,12 @@ def test_a_failing_stt_stops_trying_and_cancel_is_final():
 
 @pytest.mark.parametrize(
     "stt, mode, expected",
-    [("whisper:small", "auto", True), ("deepseek:x", "auto", False), ("deepseek:x", "on", True), ("whisper:small", "off", False)],
+    [
+        ("whisper:small", "auto", True),
+        ("deepseek:x", "auto", False),
+        ("deepseek:x", "on", True),
+        ("whisper:small", "off", False),
+    ],
 )
 def test_partials_enabled_follows_the_setting_and_where_speech_goes(stt, mode, expected):
     assert partials_enabled(Config(stt=stt, stt_partials=mode)) is expected

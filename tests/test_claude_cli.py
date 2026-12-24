@@ -49,7 +49,10 @@ def test_partial_text_and_the_final_message_are_read():
     delta = {"type": "stream_event", "event": {"delta": {"type": "text_delta", "text": "hi"}}}
     assert claude_cli.text_of(delta) == "hi"
     assert claude_cli.text_of({"type": "system"}) == ""
-    final = {"type": "assistant", "message": {"content": [{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]}}
+    final = {
+        "type": "assistant",
+        "message": {"content": [{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]},
+    }
     assert claude_cli.final_text(final) == "ab" and claude_cli.final_text(delta) == ""
 
 
@@ -89,7 +92,7 @@ else:
 
 def use_stand_in(tmp_path, monkeypatch, mode):
     script = tmp_path / "claude.py"
-    script.write_text(STAND_IN.format(mode=mode, log=str(tmp_path / 'started.txt')))
+    script.write_text(STAND_IN.format(mode=mode, log=str(tmp_path / "started.txt")))
     monkeypatch.setattr(claude_cli, "find_claude", lambda: sys.executable)
     monkeypatch.setattr(claude_cli, "build_args", lambda model, system: [str(script)])
 

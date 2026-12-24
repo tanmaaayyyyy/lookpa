@@ -56,7 +56,17 @@ FLAGS = [
     "--disable-slash-commands",
     "--exclude-dynamic-system-prompt-sections",
 ]  # fmt: skip
-_SIGNED_OUT_WORDS = ("not logged in", "log in", "login", "oauth", "token", "expired", "authenticat", "401", "unauthorized")
+_SIGNED_OUT_WORDS = (
+    "not logged in",
+    "log in",
+    "login",
+    "oauth",
+    "token",
+    "expired",
+    "authenticat",
+    "401",
+    "unauthorized",
+)
 _LIMIT_WORDS = ("limit", "usage", "quota", "rate", "429", "overloaded", "capacity")
 
 

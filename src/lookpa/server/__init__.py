@@ -163,7 +163,9 @@ class Hub:
                         await s.emit("error", code="bad_event", message="Invalid event or busy session")
                     else:
                         # Same code as before (clients and tests key on it); clearer words.
-                        await s.emit("error", code="bad_event", message="Still working on the last request. Stop it first.")
+                        await s.emit(
+                            "error", code="bad_event", message="Still working on the last request. Stop it first."
+                        )
                 except (
                     TypeError,
                     KeyError,

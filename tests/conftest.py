@@ -15,8 +15,7 @@ import pytest
 ISSUE = "issue #63"
 
 CODEX_STUB = (
-    "runs tests/codex_stub.py as the Codex CLI through a shebang, but on Windows LookPa only "
-    "starts a native codex.exe"
+    "runs tests/codex_stub.py as the Codex CLI through a shebang, but on Windows LookPa only starts a native codex.exe"
 )
 POSIX_TRUST = (
     "builds fake Codex installs with POSIX mode bits; the Windows ACL check and lookup are "

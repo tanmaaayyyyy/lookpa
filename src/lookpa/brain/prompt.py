@@ -152,7 +152,7 @@ WINDOWS_BACKGROUND_HINT = (
     'focus here, so always type with type #N "text" naming the text field from the element list (it types at '
     "the caret); plain type and key presses with no element are refused. Shortcuts with Ctrl, Alt, Shift or Win "
     "are refused, except press ctrl+a (select all) in a text field. Clicks and drags do not select text here: "
-    "never use them to select. To replace a field's text: press ctrl+a, then type #N \"new text\" (typing over "
+    'never use them to select. To replace a field\'s text: press ctrl+a, then type #N "new text" (typing over '
     "the selection replaces it). To clear it: press ctrl+a, then press backspace. Only replace or clear text when "
     "the user asked for it; otherwise type at the caret. "
     "The request was spoken and may be misheard by speech-to-text (for example 'right' for 'write', "
