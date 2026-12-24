@@ -28,7 +28,6 @@ import os
 import shutil
 import tempfile
 import time
-from pathlib import Path
 from typing import Any, AsyncIterator, Sequence
 
 from ..types import Frame, Message, ToolSpec

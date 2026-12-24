@@ -2,8 +2,6 @@
 stream-json parsing, and a stand-in `claude` program for the process plumbing."""
 
 import asyncio
-import json
-import os
 import sys
 import time
 

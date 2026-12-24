@@ -165,7 +165,6 @@ class Hub:
                         # Same code as before (clients and tests key on it); clearer words.
                         await s.emit("error", code="bad_event", message="Still working on the last request. Stop it first.")
                 except (
-                    ValueError,
                     TypeError,
                     KeyError,
                     AttributeError,

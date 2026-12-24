@@ -37,8 +37,8 @@ def target(cmd, frame):
 
 CLIPBOARD_NOTICE = "I copied a picture to your clipboard. It replaced what you had copied before."
 
-# Windows Drive types one character per SendInput call with a 15 ms pause
-# (keys.rs TYPE_GAP_MS, public #939, #1129): 1,000 characters take about 15 s,
+# Windows Drive types one character per SendInput call with a 15 to 30 ms pause
+# (keys.rs type_gap_ms, public #939, #1129): 1,000 characters pause about 24 s,
 # inside the 30 s the brain waits for a command. A longer line is refused here
 # before it gets a command id, and the model is told to split it.
 WINDOWS_DRIVE_TYPE_CHARS = 1_000

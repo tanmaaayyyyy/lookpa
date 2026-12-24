@@ -1391,8 +1391,8 @@ mod tests {
     fn long_lines_keep_the_measured_typing_pause() {
         // Public #939: squeezing long lines down to 6 ms corrupted Windows 11
         // Notepad (1/3 at 2,000 chars). Every length up to MAX_TYPE_CHARS
-        // keeps the full TYPE_GAP_MS pause. The brain sends Windows Drive at
-        // most 1,000 characters in one line (dispatch.py), ~15 s of pauses.
+        // pauses at least TYPE_GAP_MS. The brain sends Windows Drive at
+        // most 1,000 characters in one line (dispatch.py), ~24 s of pauses.
         use lookpa_client_core::lines::MAX_TYPE_CHARS;
         let pause_list = |text: String| -> Vec<u64> {
             let (paced, gaps) = pace_typing(&[PlannedEvent::Unicode { text }]);

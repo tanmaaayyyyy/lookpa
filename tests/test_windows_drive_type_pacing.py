@@ -1,4 +1,4 @@
-"""Windows Drive typing keeps its 15 ms pause at every length; the brain
+"""Windows Drive typing pauses at least 15 ms at every length; the brain
 refuses a Windows Drive `type` line over 1,000 characters up front and tells
 the model to split it (public #939, #1129). Unit tests only: no Windows
 machine and no real-app run."""
@@ -28,14 +28,22 @@ def _type(n: int) -> Command:
     return cmd
 
 
-def test_the_cap_is_1000_characters_and_fits_the_30_s_wait_at_15_ms():
+def _ms(src: str, name: str) -> int:
+    found = re.search(rf"const {name}:\s*u64\s*=\s*([\d_]+);", src)
+    assert found is not None, name
+    return int(found.group(1))
+
+
+def test_the_cap_is_1000_characters_and_its_pauses_fit_the_30_s_wait():
     src = KEYS_RS.read_text(encoding="utf-8")
-    gap = re.search(r"pub const TYPE_GAP_MS:\s*u64\s*=\s*(\d+);", src)
-    assert gap is not None and int(gap.group(1)) == 15
-    assert "TYPE_BUDGET_MS" not in src and "fn type_gap_ms" not in src, "the pause never shrinks"
+    least, easy, budget = (_ms(src, n) for n in ("TYPE_GAP_MS", "TYPE_GAP_EASY_MS", "TYPE_BUDGET_MS"))
+    assert least == 15 and easy == 30
+    assert ".clamp(TYPE_GAP_MS, TYPE_GAP_EASY_MS)" in src, "the pause never drops below 15 ms"
     assert WINDOWS_DRIVE_TYPE_CHARS == 1_000 < MAX_TYPE_CHARS
-    # 999 pauses of 15 ms: about 15 s, well inside the brain's 30 s wait.
-    assert (WINDOWS_DRIVE_TYPE_CHARS - 1) * int(gap.group(1)) < 30_000 / 2 + 1
+    # The same sum as keys.rs type_gap_ms: 999 pauses of 24 ms, about 24 s,
+    # which leaves at least 5 s of the brain's 30 s wait.
+    gap = min(max(budget // WINDOWS_DRIVE_TYPE_CHARS, least), easy)
+    assert (WINDOWS_DRIVE_TYPE_CHARS - 1) * gap <= 25_000
 
 
 def test_1000_characters_pass_and_1001_are_refused():
