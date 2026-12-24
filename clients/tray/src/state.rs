@@ -29,7 +29,7 @@ pub fn next(state: &TrayState, event: &Event) -> TrayState {
         (Starting, Event::Launched) => Running,
         (Starting, Event::StartFailed(why)) => Error(why.clone()),
         (Running, Event::ChildExited(why)) => Error(why.clone()),
-        (Starting | Running, Event::StopRequested) | (Running, Event::Finished) => Idle,
+        (Starting | Running | Error(_), Event::StopRequested) | (Running, Event::Finished) => Idle,
         // Anything else is stale (a late result of a start the user cancelled).
         (other, _) => other.clone(),
     }
@@ -81,6 +81,12 @@ impl TrayState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_old_error_can_be_cleared() {
+        let signed_out = TrayState::Error("ChatGPT is signed out.".into());
+        assert_eq!(next(&signed_out, &Event::StopRequested), TrayState::Idle);
+    }
     use TrayState::*;
 
     #[test]

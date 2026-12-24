@@ -129,6 +129,13 @@ pub fn of(planner: &str) -> Account {
     }
 }
 
+/// The planner to switch to when the user signs in to `plan` from the menu:
+/// signing in means wanting to use it. None: it is in use already, and a
+/// chosen model (Haiku) stays.
+pub fn switch_for_sign_in(planner: &str, plan: Plan) -> Option<&'static str> {
+    (of(planner) != Account::Plan(plan)).then_some(plan.planner())
+}
+
 const KEY_MIN: usize = 20;
 /// Longer than any key in use, and well inside what Windows stores (2560 bytes).
 pub const KEY_MAX: usize = 512;
@@ -195,6 +202,17 @@ mod tests {
         assert_eq!(of("claude-code:haiku"), Account::Plan(Plan::Claude));
         assert_eq!(of(""), Account::Other);
         assert_eq!(of("fake"), Account::Other);
+    }
+
+    #[test]
+    fn signing_in_switches_to_that_plan_and_keeps_a_chosen_model() {
+        assert_eq!(
+            switch_for_sign_in("chatgpt", Plan::Claude),
+            Some(Plan::Claude.planner())
+        );
+        assert_eq!(switch_for_sign_in("openai:gpt-6-luna", Plan::ChatGpt), Some("chatgpt"));
+        assert_eq!(switch_for_sign_in("claude-cli:haiku", Plan::Claude), None);
+        assert_eq!(switch_for_sign_in("chatgpt", Plan::ChatGpt), None);
     }
 
     #[test]

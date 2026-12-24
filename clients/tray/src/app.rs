@@ -163,7 +163,26 @@ impl App {
         self.settings.planner = planner.into();
         self.settings.ask_account = false;
         self.save();
+        // What went wrong with the account before says nothing about this one.
+        if matches!(self.state, TrayState::Error(_)) {
+            self.apply(Event::StopRequested);
+        }
         true
+    }
+
+    /// Use the plan the user is signing in to. A running LookPa stops: the
+    /// sign-in is not finished yet, so a restart now would fail.
+    fn switch_to(&mut self, plan: Plan) {
+        let Some(planner) = account::switch_for_sign_in(&self.settings.planner, plan) else {
+            return;
+        };
+        self.use_planner(planner);
+        self.stop();
+        let text = format!(
+            "LookPa now uses your {} plan. Finish signing in, then choose Start.",
+            plan.name()
+        );
+        shell::notify(self.hwnd, "LookPa", &text, false);
     }
 
     /// Plan with this company's key; asks for the key when there is none yet.
@@ -436,8 +455,9 @@ impl App {
             }
             ID_SIGN_IN | ID_SIGN_IN_CHATGPT => {
                 let plan = if id == ID_SIGN_IN { Plan::Claude } else { Plan::ChatGpt };
-                if let Err(e) = launch::sign_in(plan) {
-                    shell::notify(self.hwnd, "LookPa", &e, true);
+                match launch::sign_in(plan) {
+                    Ok(()) => self.switch_to(plan),
+                    Err(e) => shell::notify(self.hwnd, "LookPa", &e, true),
                 }
             }
             ID_FORGET_KEYS => self.forget_keys(),
