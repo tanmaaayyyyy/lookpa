@@ -529,6 +529,10 @@ impl GdiFonts {
     }
 
     fn layout(text: &str, size: f64, max_w: f64, bold: bool) -> (i32, i32) {
+        // DrawTextW reads the text even at length 0, and an empty Vec points nowhere.
+        if text.is_empty() {
+            return (0, 0);
+        }
         let mut wide: Vec<u16> = text.encode_utf16().collect();
         // SAFETY: a throwaway memory DC with one font selected, all released below.
         unsafe {
@@ -561,6 +565,13 @@ impl Fonts for GdiFonts {
     fn mask(&self, text: &str, size: f64, max_w: f64, bold: bool) -> Mask {
         let (w, h) = Self::layout(text, size, max_w, bold);
         let (w, h) = (w.max(1) as usize + 2, h.max(1) as usize + 2);
+        if text.is_empty() {
+            return Mask {
+                w,
+                h,
+                a: vec![0u8; w * h],
+            };
+        }
         let mut wide: Vec<u16> = text.encode_utf16().collect();
         let mut a = vec![0u8; w * h];
         // SAFETY: a DIB section in a memory DC; read back before it is deleted.
@@ -608,5 +619,26 @@ impl Fonts for GdiFonts {
             ReleaseDC(None, screen);
         }
         Mask { w, h, a }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// DrawTextW reads the text even when its length is 0, and an empty Vec
+    /// points nowhere: turning the microphone off in the middle of a sentence
+    /// crashed the client (user32.dll, 0xC0000005).
+    #[test]
+    fn empty_text_measures_and_draws_as_nothing() {
+        for text in ["", "a", " "] {
+            let (w, h) = GdiFonts.measure(text, 14.0, 300.0);
+            assert!(w >= 0.0 && h >= 0.0);
+            let mask = GdiFonts.mask(text, 14.0, 300.0, false);
+            assert_eq!(mask.a.len(), mask.w * mask.h);
+            if text.trim().is_empty() {
+                assert!(mask.a.iter().all(|a| *a == 0), "{text:?} draws nothing");
+            }
+        }
     }
 }
