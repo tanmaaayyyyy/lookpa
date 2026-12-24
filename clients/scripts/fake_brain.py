@@ -13,14 +13,14 @@ import sys
 
 from websockets.asyncio.server import serve
 
-from lookpa.audio.local_speech import is_local
+from lookpa.audio.local_speech import is_local, runtime_available
 from lookpa.config import Config
 from lookpa.server import Hub, take_owner_token
 
 
 async def main(args) -> None:
     cfg = Config(provider=args.provider, decider="fake", stt=args.stt, data_dir=args.data_dir)
-    if is_local(cfg.stt):
+    if is_local(cfg.stt) and runtime_available():
         # On Windows this import hangs while another thread waits on the stdin pipe below.
         import onnxruntime  # noqa: F401
     # LOOKPA_OWNER_TOKEN, as `serve` reads it: tests of the owner proof set it.
