@@ -6,8 +6,9 @@ A model is fetched once with `lookpa speech-model install <spec>`, pinned to
 one revision and checked against the hashes below. After that nothing leaves
 the machine to transcribe.
 
-Needs the `local-stt` extra (onnx-asr, onnxruntime, numpy). LookPa.dmg's
-brain ships with it (hashed in scripts/brain-lock.txt) and install.sh adds it
+Needs the `local-stt` extra (onnx-asr, onnxruntime, numpy). The brains in
+LookPa.dmg and the Windows installer ship with it (hashed in
+scripts/brain-lock.txt and scripts/brain-lock-windows.txt) and install.sh adds it
 on Python 3.12 or 3.13. Nothing installs Python packages at runtime: only
 the model files are downloaded, each checked against its SHA-256.
 """
@@ -15,6 +16,7 @@ the model files are downloaded, each checked against its SHA-256.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import importlib.metadata
 import os
@@ -255,6 +257,12 @@ def install(
         folder.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         raise LocalSpeechError(f"Cannot create the speech model folder: {exc.strerror or exc}") from exc
+    if sys.platform == "win32":
+        # Ending a process on Windows runs no cleanup, so a cancelled download
+        # can leave its unfinished file. One in use cannot be deleted there.
+        for stale in folder.glob("*.part"):
+            with contextlib.suppress(OSError):
+                stale.unlink()
     total = sum(size for _, size, _ in model.files.values())
     done = 0
     client = http or httpx.Client(follow_redirects=True, timeout=httpx.Timeout(30.0))

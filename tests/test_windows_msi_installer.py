@@ -3,9 +3,8 @@
 The v0.2.0 MSI had no setup screens and no Start menu entry: it copied files
 to Program Files and added bin\\ to PATH, so to a new user it looked like
 nothing happened. The installer now shows the license, its progress and a
-last page that names the install folder; a Start menu entry starts the brain
-and asks for tasks through a cmd launcher (no new program); and Apps and
-features lists LookPa. The CI and release msi jobs install the built MSI,
+last page that names the install folder; a Start menu entry opens the tray
+app, which has no console window; and Apps and features lists LookPa. The CI and release msi jobs install the built MSI,
 check all of that and remove it (check-msi.ps1). These tests read the files;
 the MSI is built and installed on Windows in CI.
 """
@@ -44,13 +43,13 @@ def test_the_package_keeps_its_identity():
     assert pkg.find(f"{W}MajorUpgrade") is not None
 
 
-def test_a_start_menu_entry_runs_the_launcher():
+def test_a_start_menu_entry_opens_the_tray_app():
     pkg = wxs().find(f"{W}Package")
     menu = [d for d in pkg.findall(f"{W}StandardDirectory") if d.get("Id") == "ProgramMenuFolder"]
     assert len(menu) == 1
     (comp,) = menu[0].findall(f"{W}Component")
     (link,) = comp.findall(f"{W}Shortcut")
-    assert link.get("Name") == "LookPa" and link.get("Target") == "[INSTALLFOLDER]lookpa.cmd"
+    assert link.get("Name") == "LookPa" and link.get("Target") == "[INSTALLFOLDER]bin\\lookpa-tray.exe"
     assert link.get("WorkingDirectory") == "INSTALLFOLDER"
     key = comp.find(f"{W}RegistryValue")
     assert key.get("KeyPath") == "yes" and key.get("Root") == "HKCU"  # ICE43
@@ -153,12 +152,25 @@ def test_the_build_pins_the_ui_extension_and_passes_the_license():
     assert "{\\rtf1\\ansi" in SCRIPT and ".Replace('{', '\\{').Replace('}', '\\}')" in SCRIPT
 
 
-def test_no_new_program_ships_for_the_start_menu():
-    # The only program the build copies in is the client; cmd.exe runs the launchers.
+def test_the_package_ships_the_tray_app_and_the_client():
+    assert '$Programs = @("lookpa-tray", "lookpa-windows")' in SCRIPT
     copied = re.findall(r"Copy-Item -LiteralPath \(Join-Path [^)]*\"([^\"]+\.exe)\"\)", SCRIPT)
-    assert copied == ["clients\\target\\release\\lookpa-windows.exe"]
+    assert copied == ["release\\$Program.exe"], "no other program"
+    main = (ROOT / "clients/tray/src/main.rs").read_text(encoding="utf-8")
+    assert 'windows_subsystem = "windows"' in main, "the Start menu opens no console window"
     assert 'foreach ($Launcher in @("lookpa.cmd", "lookpa-brain.cmd", "bin\\lookpa-brain.cmd"))' in SCRIPT
     assert '($Text -replace "`r?`n", "`r`n")' in SCRIPT, "launchers are written with CRLF"
+
+
+def test_the_tray_states_the_real_size_of_the_speech_model():
+    from lookpa.audio import local_speech
+
+    setup = (ROOT / "clients/tray/src/setup.rs").read_text(encoding="utf-8")
+    spec = re.search(r'SPEECH_MODEL: &str = "([^"]+)"', setup).group(1)
+    said = int(re.search(r'SPEECH_MODEL_SIZE: &str = "about (\d+) MB"', setup).group(1))
+    real = sum(size for _, size, _ in local_speech.MODELS[spec].files.values()) / 1e6
+    assert abs(said - real) < 10
+    assert "huggingface.co" in setup
 
 
 def test_lookpa_brain_cmd_works_by_name_from_path():
@@ -219,7 +231,7 @@ def test_the_launcher_starts_the_brain_once_and_runs_tasks_in_dry_run():
     # A typed task stays text: delayed expansion, quotes dropped, one argument.
     assert "setlocal EnableDelayedExpansion" in body and 'set "TASK=!TASK:"=!"' in body
     assert '"!CLIENT!" --text "!TASK!"' in body
-    assert "--mode" not in body, "the Start menu entry runs in the client's default mode, dry-run"
+    assert "--mode" not in body, "the launcher runs in the client's default mode, dry-run"
 
 
 _FAKE_CLIENT = r"""@echo off
@@ -322,7 +334,8 @@ def test_ci_and_release_install_check_and_remove_the_msi():
     for needle in (
         'DisplayName -ceq "LookPa"',
         "Start Menu\\Programs\\LookPa.lnk",
-        'Join-Path $InstallDir "lookpa.cmd"',
+        'Join-Path $InstallDir "bin\\lookpa-tray.exe"',
+        "import numpy, onnxruntime, onnx_asr",
         "/qn",
         "/l*v",
         "-notin @(0, 3010, 1641)",

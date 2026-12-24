@@ -2,7 +2,25 @@
 
 LookPa is a voice-driven computer-use agent: a Python brain (`lookpa serve`) plans, a Rust client (`lookpa-windows`) captures the screen, hears you and acts. The tray app starts both for you. Personal experiment, MIT licensed; the Windows client is new and mostly tested on one PC.
 
-## Start the tray
+## Install
+
+`clients/windows/packaging/build-msi.ps1` builds an installer, `LookPa-<version>-x64.msi`. No download is published yet. It is not signed, so Windows may warn before it runs, and it needs administrator approval. It brings its own Python and speech packages.
+
+1. Open **LookPa** from the Start menu. A round icon appears next to the clock (look behind the `^` arrow).
+2. Click the icon. Under **Mode**, pick an app window, or **Guide**.
+3. Choose **Start**. The first time, LookPa asks before it downloads its speech model (about 670 MB, from huggingface.co) and shows the progress. **Cancel** stops it and leaves nothing half done.
+4. If Claude Code is missing or signed out, LookPa says so and offers the next step. **Planner** has other choices.
+
+### Uninstall
+
+Quit LookPa from its icon, then remove it in Windows Settings > Apps. That removes the program, its Python, the Start menu entry and the PATH entry. It keeps your own files, so that a reinstall or an update finds them again. To remove those too, delete these folders:
+
+| Folder | Holds |
+|---|---|
+| `%LOCALAPPDATA%\LookPa` | Settings (`tray.json`), logs, the consents you gave |
+| `%USERPROFILE%\.lookpa` | The speech model (`models`, about 670 MB) and the brain's own files |
+
+## Start the tray from source
 
 From `clients\` (build once):
 

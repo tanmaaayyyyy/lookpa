@@ -26,7 +26,8 @@ def test_msi_restores_rustflags(tmp_path, original, outcome):
     shutil.copyfile(REPO / CHECK_MSI, tmp_path / CHECK_MSI)
     client = tmp_path / "clients/target/release/lookpa-windows.exe"
     client.parent.mkdir(parents=True)
-    client.write_bytes(pe(["KERNEL32.dll"]))  # a client the import check passes
+    for exe in (client, client.with_name("lookpa-tray.exe")):
+        exe.write_bytes(pe(["KERNEL32.dll"]))  # programs the import check passes
     env = dict(os.environ, CARGO_OUTCOME=outcome)
     if original is None:
         env.pop("RUSTFLAGS", None)

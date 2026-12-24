@@ -9,11 +9,18 @@ pub mod cmdline;
 pub mod hotkey;
 pub mod logs;
 pub mod settings;
+pub mod setup;
 pub mod state;
 
 #[cfg(windows)]
 pub mod app;
 #[cfg(windows)]
+mod claude;
+#[cfg(windows)]
 pub mod launch;
 #[cfg(windows)]
+mod progress;
+#[cfg(windows)]
 pub mod shell;
+#[cfg(windows)]
+mod speech;

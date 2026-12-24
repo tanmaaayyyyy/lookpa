@@ -4,9 +4,11 @@
 //! The children get no console input (stdin is NUL): every question the voice
 //! client asks goes to its badge and a physical key, and silence is "no".
 
+use crate::claude;
 use crate::cmdline::{self, CmdError};
 use crate::logs::{self, BRAIN_READY, CLIENT_READY, SignIn};
-use crate::settings::{Mode, Settings};
+use crate::settings::{Listen, Mode, Settings};
+use crate::{setup, shell, speech};
 use lookpa_client_core::owner;
 use std::fs::File;
 use std::os::windows::process::CommandExt;
@@ -15,8 +17,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const BRAIN_START_LIMIT: Duration = Duration::from_secs(120);
 const CLIENT_START_LIMIT: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(150);
@@ -85,7 +86,7 @@ impl Running {
     }
 }
 
-fn kill_tree(child: &mut Child) {
+pub fn kill_tree(child: &mut Child) {
     let _ = Command::new("taskkill")
         .args(["/PID", &child.id().to_string(), "/T", "/F"])
         .stdin(Stdio::null())
@@ -113,18 +114,26 @@ pub fn resolve_python() -> PathBuf {
         return p;
     }
     let exe = std::env::current_exe().unwrap_or_default();
-    let mut dir = exe.parent();
+    exe.parent()
+        .and_then(find_python)
+        .unwrap_or_else(|| PathBuf::from("python"))
+}
+
+/// The Python that belongs to a tray in `folder`: a source checkout's `.venv`
+/// or the installer's `brain\python`, in that folder or one above it.
+fn find_python(folder: &Path) -> Option<PathBuf> {
+    let mut dir = Some(folder);
     for _ in 0..8 {
         let Some(d) = dir else { break };
         for rel in [r".venv\Scripts\python.exe", r"brain\python\python.exe"] {
             let candidate = d.join(rel);
             if candidate.exists() {
-                return candidate;
+                return Some(candidate);
             }
         }
         dir = d.parent();
     }
-    PathBuf::from("python")
+    None
 }
 
 /// `lookpa-windows.exe`: `LOOKPA_WINDOWS_EXE`, else beside the tray.
@@ -172,42 +181,6 @@ fn port_frees_up(port: u16, cancel: &AtomicBool) -> bool {
         std::thread::sleep(Duration::from_millis(100));
     }
     true
-}
-
-/// `claude auth status`, hidden, with a time limit. Only its printed status is read.
-pub fn claude_sign_in() -> SignIn {
-    let Ok(child) = Command::new("cmd")
-        .args(["/c", "claude", "auth", "status"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-    else {
-        return SignIn::Unknown;
-    };
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(child.wait_with_output());
-    });
-    match rx.recv_timeout(Duration::from_secs(20)) {
-        Ok(Ok(out)) => logs::parse_auth_status(&format!(
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        )),
-        _ => SignIn::Unknown,
-    }
-}
-
-/// A visible console running `claude auth login`, for the user to complete.
-pub fn open_sign_in_console() -> Result<(), String> {
-    Command::new("cmd")
-        .args(["/k", "claude auth login"])
-        .creation_flags(CREATE_NEW_CONSOLE)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("could not open a console: {e}"))
 }
 
 /// `env` is set on the child; a None value is removed, so that a variable left
@@ -272,6 +245,39 @@ fn wait_ready(
     }
 }
 
+/// Claude Code must be here and signed in: if not, say so in a dialog that
+/// offers the next step. Err is the short reason the start stops.
+fn need_claude() -> Result<(), String> {
+    let Some(program) = claude::find() else {
+        offer_claude_install();
+        return Err(setup::NO_CLAUDE.into());
+    };
+    if claude::sign_in_state(&program) != SignIn::SignedOut {
+        return Ok(());
+    }
+    if shell::ask("LookPa: sign in with Claude", setup::ASK_SIGN_IN) {
+        claude::open_sign_in_console(&program)?;
+    }
+    Err(setup::SIGNED_OUT.into())
+}
+
+fn offer_claude_install() {
+    if shell::ask("LookPa: Claude Code is missing", setup::ASK_INSTALL_CLAUDE) {
+        let _ = Command::new("explorer.exe").arg(setup::CLAUDE_SETUP_URL).spawn();
+    }
+}
+
+/// The menu's "Sign in with Claude".
+pub fn sign_in() -> Result<(), String> {
+    match claude::find() {
+        Some(program) => claude::open_sign_in_console(&program),
+        None => {
+            offer_claude_install();
+            Ok(())
+        }
+    }
+}
+
 /// Everything a start needs from the menu's side.
 pub struct StartPlan {
     pub settings: Settings,
@@ -288,8 +294,15 @@ pub fn start(plan: &StartPlan, logs: &Logs, cancel: &AtomicBool) -> Result<Runni
     let client_args =
         cmdline::client_args(s, plan.drive_consent, plan.listen_consent).map_err(|e: CmdError| e.to_string())?;
     let client_exe = resolve_client()?;
-    if cmdline::uses_claude_plan(&s.planner) && claude_sign_in() == SignIn::SignedOut {
-        return Err("Claude is signed out. Use \"Sign in with Claude\" in the menu, then Start.".into());
+    if cmdline::uses_claude_plan(&s.planner) {
+        need_claude()?;
+    }
+    // Live brings its own ears.
+    if s.listen != Listen::Live {
+        speech::ensure_model(logs, cancel)?;
+    }
+    if cancel.load(Ordering::SeqCst) {
+        return Err("cancelled".into());
     }
     if !port_frees_up(s.port, cancel) {
         return Err(format!(
@@ -346,6 +359,25 @@ pub fn start(plan: &StartPlan, logs: &Logs, cancel: &AtomicBool) -> Result<Runni
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tray_finds_the_installed_python_and_a_checkouts_venv() {
+        let root = std::env::temp_dir().join(format!("lookpa-python-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let put = |rel: &str| {
+            let p = root.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, "").unwrap();
+            p
+        };
+        // As installed: LookPa\bin\lookpa-tray.exe and LookPa\brain\python\python.exe.
+        let bundled = put(r"LookPa\brain\python\python.exe");
+        std::fs::create_dir_all(root.join(r"LookPa\bin")).unwrap();
+        assert_eq!(find_python(&root.join(r"LookPa\bin")), Some(bundled));
+        let venv = put(r"repo\.venv\Scripts\python.exe");
+        assert_eq!(find_python(&root.join(r"repo\clients\target\release")), Some(venv));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn the_client_gets_the_brains_token_for_that_brain_only() {

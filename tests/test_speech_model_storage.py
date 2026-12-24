@@ -69,3 +69,16 @@ def test_locked_file_can_be_removed_after_the_reader_closes(folder, capsys):
 def test_already_absent_model_is_a_success(folder, capsys):
     assert main(["speech-model", "remove", SPEC]) == 0
     assert capsys.readouterr().out == "missing\n"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows ends a cancelled download without its cleanup")
+def test_the_unfinished_file_of_a_killed_download_is_taken_away(folder, monkeypatch):
+    folder.mkdir(parents=True)
+    stale, used = folder / "model.onnx.a1.part", folder / "model.onnx.b2.part"
+    stale.write_bytes(b"half")
+    used.write_bytes(b"another download")
+    monkeypatch.setattr(local_speech, "other_copies", lambda: [])
+    monkeypatch.setattr(local_speech.httpx.Client, "stream", lambda *a, **kw: denied())
+    with used.open("rb"):
+        assert main(["speech-model", "install", SPEC]) == 1
+    assert not stale.exists() and used.exists()

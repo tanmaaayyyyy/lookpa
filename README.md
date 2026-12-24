@@ -12,8 +12,8 @@
 
 </div>
 
-> **Early personal project.** Built and tried on one Windows 11 PC. No installer yet: you build
-> it from source. It can control your mouse and keyboard, so watch it while it works.
+> **Early personal project.** Built and tried on one Windows 11 PC. There is no download yet: you
+> build it from source. It can control your mouse and keyboard, so watch it while it works.
 
 ## What it does
 
@@ -57,6 +57,10 @@ $env:LOOKPA_PYTHON="$PWD\.venv\Scripts\python.exe"; .\clients\target\release\loo
 
 Then: press `Ctrl+Shift+F8` to start, hold **Right Ctrl**, say *"open Notepad and type hello"*,
 let go. Something missing? Run `.\.venv\Scripts\lookpa.exe doctor`.
+
+**Prefer an installer?** The repo can build one: an `.msi` with its own Python and speech packages,
+so the PC it runs on needs neither Python nor Rust. No ready-made download exists yet, and it is
+not signed. See [docs/windows.md](docs/windows.md#install).
 
 ## Keys
 

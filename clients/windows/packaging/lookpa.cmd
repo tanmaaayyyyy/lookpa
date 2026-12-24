@@ -1,6 +1,7 @@
 @echo off
-rem LookPa (the Start menu entry): start the bundled brain in its own window
-rem unless one already answers, then ask for tasks and run each one with the
+rem LookPa in a terminal, for typed tasks (the Start menu opens the tray app
+rem instead): start the bundled brain in its own window unless one already answers,
+rem then ask for tasks and run each one with the
 rem Windows client in its default mode, dry-run: nothing is clicked or typed.
 rem No program of its own: cmd.exe runs this, and the brain runs through
 rem lookpa-brain.cmd (python.exe -I -B).

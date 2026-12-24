@@ -4,6 +4,7 @@ use crate::cmdline;
 use crate::hotkey;
 use crate::launch::{self, Logs, Running, StartPlan};
 use crate::settings::{self, Listen, Mode, Settings};
+use crate::setup;
 use crate::shell::{self, Menu};
 use crate::state::{self, Event, TrayState};
 use lookpa_client_core::consent::Consent;
@@ -325,7 +326,7 @@ impl App {
                 }
             }
             ID_SIGN_IN => {
-                if let Err(e) = launch::open_sign_in_console() {
+                if let Err(e) = launch::sign_in() {
                     shell::notify(self.hwnd, "LookPa", &e, true);
                 }
             }
@@ -452,11 +453,12 @@ pub fn main() -> i32 {
         return 0;
     }
     let Some(home) = settings::home_dir() else {
-        eprintln!("no place to keep settings (set LOOKPA_HOME)");
+        shell::tell("LookPa", "LookPa has no place to keep its settings (set LOOKPA_HOME).");
         return 2;
     };
     let logs = Logs::new(&home);
     let settings_path = settings::settings_path(&home);
+    let first_run = !settings_path.exists();
     let (loaded, note) = settings::load(&settings_path);
     if let Some(n) = &note {
         logs.note(n);
@@ -491,7 +493,7 @@ pub fn main() -> i32 {
         ) {
             Ok(h) => h,
             Err(e) => {
-                eprintln!("could not create the tray window: {e}");
+                shell::tell("LookPa", &format!("LookPa could not start: {e}"));
                 return 2;
             }
         }
@@ -518,10 +520,21 @@ pub fn main() -> i32 {
     };
     shell::tray_add(hwnd, app.icons[0], &app.state.tooltip(), WM_TRAY);
     app.register_hotkey();
-    if let Some(n) = note {
-        shell::notify(hwnd, "LookPa", &n, true);
+    if let Some(n) = &note {
+        shell::notify(hwnd, "LookPa", n, true);
+    }
+    let hotkey = hotkey::describe(&app.settings.hotkey);
+    if first_run {
+        app.save();
+    } else if note.is_none() {
+        let hint = format!("LookPa is here, next to the clock. Click the icon or press {hotkey} to start.");
+        shell::notify(hwnd, "LookPa", &hint, false);
     }
     APP.with(|a| *a.borrow_mut() = Some(app));
+    if first_run {
+        // On its own thread: the icon and the hotkey work while it is open.
+        std::thread::spawn(move || shell::tell("Welcome to LookPa", &setup::welcome(&hotkey)));
+    }
     // SAFETY: standard message loop on the thread that owns the window.
     unsafe {
         SetTimer(Some(hwnd), TIMER_ID, 1000, None);

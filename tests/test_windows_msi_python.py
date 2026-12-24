@@ -64,12 +64,13 @@ def test_every_python_org_binary_needs_its_exact_signer():
     psf = re.search(r"\$PsfThumbprints = @\((.*?)\n\)", SCRIPT, re.S).group(1)
     ms = dict(re.findall(r'"([0-9A-F]+)" = "([^"]+)"', re.search(r"\$MsSigners = @\{(.*?)\n\}", SCRIPT, re.S).group(1)))
     thumbs = re.findall(r'"([0-9A-F]+)"', psf) + list(ms)
-    assert len(thumbs) == 5 and all(re.fullmatch(r"[0-9A-F]{40}", t) for t in thumbs)
+    assert len(thumbs) == 6 and all(re.fullmatch(r"[0-9A-F]{40}", t) for t in thumbs)
     # The runtime DLLs' own signature, and the Windows system catalog's that a
     # Windows runner reported for vcruntime140_1.dll (public msi job, 49a36d7).
     assert ms == {
         "2650247AC56048BC7928663C02733D25898A1D6E": "Microsoft Windows Software Compatibility Publisher",
         "AD714D3C4B2B794A95441375C954130E9109EF4C": "Microsoft Windows",
+        "667BBA1E1F478221AA65DE4F75187A751B03A453": "Microsoft Windows",
     }
     for ext in (".exe", ".dll", ".pyd"):
         assert f'"{ext}"' in SCRIPT
@@ -103,6 +104,15 @@ def test_site_packages_is_on_the_embeddable_path_and_pip_runs_on_a_matching_host
     assert "it must be $Want, like the embeddable Python" in SCRIPT
 
 
+def test_the_speech_engine_gets_microsofts_signed_runtime():
+    # msvcp140.dll and msvcp140_1.dll go next to python.exe after the same
+    # signer check, and the speech packages must import before the MSI is made.
+    part = SCRIPT.split('foreach ($Name in @("msvcp140.dll", "msvcp140_1.dll"))', 1)[1]
+    assert part.index("Get-AuthenticodeSignature") < part.index("Move-Item -LiteralPath $Dll -Destination $PyDir")
+    assert '$sig.Status -ne "Valid"' in part and "-cne $MsSigners[$thumb]" in part
+    assert part.index("import numpy, onnxruntime, onnx_asr") < part.index("4/4 MSI")
+
+
 def test_the_brain_starts_isolated():
     assert '"%~dp0brain\\python\\python.exe" -I -B -m lookpa.cli serve %*' in LAUNCHER
 
@@ -134,9 +144,11 @@ def test_the_windows_lock_matches_the_pins_with_pywin32_and_without_mac_packages
     pins = dmg.check_target_lock("windows")  # raises on any difference
     lock = dmg.parse_lock(dmg.WINDOWS_LOCK.read_text())
     assert set(lock) == set(pins) and lock["pywin32"][0] == "312" and "setuptools" in lock
-    assert not any(n.startswith("pyobjc") for n in lock) and "onnxruntime" not in lock
-    # The macOS lock is unchanged: pywin32 only applies on win32.
-    assert "pywin32" not in dmg.parse_lock(dmg.LOCK.read_text())
+    assert not any(n.startswith("pyobjc") for n in lock)
+    # On-device speech, with the C++ runtime a clean Windows does not have.
+    assert {"onnxruntime", "onnx-asr", "numpy", "msvc-runtime"} <= set(lock)
+    # Neither is on macOS: both only apply on win32.
+    assert not {"pywin32", "msvc-runtime", "pyreadline3"} & set(dmg.parse_lock(dmg.LOCK.read_text()))
     dmg.check_target_lock("macos")
 
 

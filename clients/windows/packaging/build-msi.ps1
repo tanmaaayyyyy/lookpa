@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
-  Build the LookPa MSI for Windows x64: the client and the bundled brain.
+  Build the LookPa MSI for Windows x64: the tray app, the client and the bundled brain.
 
 .DESCRIPTION
-  1. cargo build --locked --release of lookpa-windows.
+  1. cargo build --locked --release of lookpa-tray and lookpa-windows.
   2. The python.org Windows embeddable Python (pinned version and SHA-256
      below). Its python.exe, DLLs and .pyd files are signed by the Python
      Software Foundation, so Windows Smart App Control (signed or reputable
@@ -14,12 +14,14 @@
   3. The brain's dependencies from the hash lock scripts\brain-lock-windows.txt
      (--require-hashes --no-deps, wheels only, PyPI only, no pip config), then
      the brain built offline from this checkout, by a host Python of the same
-     minor version (the embeddable one has no pip).
+     minor version (the embeddable one has no pip). The lock holds the
+     on-device speech packages too; the speech model itself is not in the MSI
+     (the tray app downloads it after asking).
   4. WiX Toolset 5 (pinned) builds out\LookPa-<version>-x64.msi.
 
   It builds a file. It does not sign, upload or publish anything. It prints
   the shipped executables, DLLs and .pyd files that are not signed (the
-  client and some dependency wheels); Smart App Control judges those by
+  tray app, the client and some dependency wheels); Smart App Control judges those by
   reputation.
 
 .EXAMPLE
@@ -48,25 +50,31 @@ $Stage = Join-Path $Out "stage"
 if (Test-Path -LiteralPath $Stage) { Remove-Item -LiteralPath $Stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path (Join-Path $Stage "bin"), (Join-Path $Stage "brain") | Out-Null
 
-Write-Host "1/4 client (release)"
-# No build-machine paths in the binary: panic locations name the checkout
+Write-Host "1/4 tray app and client (release)"
+# No build-machine paths in the binaries: panic locations name the checkout
 # and the cargo registry (which holds the user name); map both to neutral names.
 # The C runtime is linked in (crt-static): a clean Windows has no Visual C++
 # runtime, and the v0.2.0 client, which needed VCRUNTIME140.dll, could not
 # start there. The CI runners have it installed, so only the import check
 # below catches that.
 $CargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME ".cargo" }
+# Named here, so a CARGO_TARGET_DIR on this machine does not move the output.
+$TargetDir = Join-Path $Root "clients\target"
+$Programs = @("lookpa-tray", "lookpa-windows")
 $PreviousRustFlags = $env:RUSTFLAGS
 try {
   $env:RUSTFLAGS = "-C target-feature=+crt-static --remap-path-prefix=$Root=lookpa --remap-path-prefix=$CargoHome=cargo"
-  cargo build --locked --release --manifest-path (Join-Path $Root "clients\Cargo.toml") -p lookpa-windows --bin lookpa-windows
+  cargo build --locked --release --manifest-path (Join-Path $Root "clients\Cargo.toml") --target-dir $TargetDir `
+    -p lookpa-tray --bin lookpa-tray -p lookpa-windows --bin lookpa-windows
   if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 } finally {
   $env:RUSTFLAGS = $PreviousRustFlags
 }
-Copy-Item -LiteralPath (Join-Path $Root "clients\target\release\lookpa-windows.exe") -Destination (Join-Path $Stage "bin")
-& $HostPython -I (Join-Path $Root "scripts\ci\check_msi.py") imports (Join-Path $Stage "bin\lookpa-windows.exe")
-if ($LASTEXITCODE -ne 0) { throw "the client needs a Visual C++ runtime DLL (see above)" }
+foreach ($Program in $Programs) {
+  Copy-Item -LiteralPath (Join-Path $TargetDir "release\$Program.exe") -Destination (Join-Path $Stage "bin")
+  & $HostPython -I (Join-Path $Root "scripts\ci\check_msi.py") imports (Join-Path $Stage "bin\$Program.exe")
+  if ($LASTEXITCODE -ne 0) { throw "$Program needs a Visual C++ runtime DLL (see above)" }
+}
 
 Write-Host "2/4 python.org embeddable Python $PythonVersion, checked and signed"
 $PythonUrl = "https://www.python.org/ftp/python/$PythonVersion/python-$PythonVersion-embed-amd64.zip"
@@ -103,10 +111,12 @@ $PsfThumbprints = @(
 # The file's own signature is "Microsoft Windows Software Compatibility
 # Publisher". Windows ships the same runtime DLLs, and on a Windows runner
 # Get-AuthenticodeSignature reported the system catalog's "Microsoft Windows"
-# signature for vcruntime140_1.dll instead. Either one is accepted.
+# signature for vcruntime140_1.dll instead; a Windows 11 PC reported that
+# name under its newer certificate. Any of these is accepted.
 $MsSigners = @{
   "2650247AC56048BC7928663C02733D25898A1D6E" = "Microsoft Windows Software Compatibility Publisher"  # embedded
   "AD714D3C4B2B794A95441375C954130E9109EF4C" = "Microsoft Windows"  # Windows system catalog
+  "667BBA1E1F478221AA65DE4F75187A751B03A453" = "Microsoft Windows"  # the same, newer Windows 11
 }
 $MsFiles = @("vcruntime140.dll", "vcruntime140_1.dll")
 $PeFilter = { $_.Extension -in @(".exe", ".dll", ".pyd") }
@@ -193,6 +203,23 @@ Remove-Item -LiteralPath $BuildVenv -Recurse -Force
 #   so the modules compileall and its workers import would be cached with full
 #   paths first and then skipped as up to date.
 Get-ChildItem -LiteralPath $SitePackages -Recurse -Filter "direct_url.json" | Remove-Item -Force
+# ONNX Runtime (on-device speech) needs Microsoft's msvcp140.dll and
+# msvcp140_1.dll. A clean Windows has neither, and the embeddable Python ships
+# only the vcruntime DLLs. The hash-locked msvc-runtime wheel holds them: put
+# those two next to python.exe, where Windows looks first, once Microsoft's
+# signature on them is checked, and leave the rest of that wheel out.
+foreach ($Name in @("msvcp140.dll", "msvcp140_1.dll")) {
+  $Dll = Join-Path $SitePackages $Name
+  if (-not (Test-Path -LiteralPath $Dll)) { throw "$Name is missing: the msvc-runtime wheel's layout changed" }
+  $sig = Get-AuthenticodeSignature -LiteralPath $Dll
+  $cert = $sig.SignerCertificate
+  $thumb = if ($cert) { $cert.Thumbprint.ToUpperInvariant() } else { "" }
+  if ($sig.Status -ne "Valid" -or -not $MsSigners.ContainsKey($thumb) -or
+      $cert.GetNameInfo($SimpleName, $false) -cne $MsSigners[$thumb]) {
+    throw "$Name is not signed by Microsoft as expected: status $($sig.Status), thumbprint $thumb"
+  }
+  Move-Item -LiteralPath $Dll -Destination $PyDir
+}
 # Leave out what the brain never runs, as PRUNE_SITE in scripts\dmg_brain.py
 # does for the DMG. setuptools only builds the brain above: its unsigned cli
 # and gui launchers would ship, and distutils-precedence.pth would run at every
@@ -203,7 +230,8 @@ Get-ChildItem -LiteralPath $SitePackages -Recurse -Filter "direct_url.json" | Re
 $Pruned = @()
 foreach ($Pattern in @("setuptools", "setuptools-*.dist-info", "_distutils_hack", "distutils-precedence.pth",
     "adodbapi", "isapi", "pythonwin", "win32com", "win32comext", "pythoncom.py",
-    "win32\Demos", "win32\test", "win32\scripts", "win32\include", "win32\libs")) {
+    "win32\Demos", "win32\test", "win32\scripts", "win32\include", "win32\libs",
+    "Scripts", "msvc_runtime*.pyd", "msvcp140*.dll", "vc*140*.dll", "concrt140.dll")) {
   foreach ($Item in @(Get-Item -Path (Join-Path $SitePackages $Pattern) -ErrorAction SilentlyContinue)) {
     Remove-Item -LiteralPath $Item.FullName -Recurse -Force
     $Pruned += $Item.Name
@@ -233,8 +261,14 @@ if ($LASTEXITCODE -ne 0) { throw "the bundled brain does not import" }
 # What mcp needs of the pruned pywin32 (Job Objects for stdio child processes).
 & $Python -I -B -c "import pywintypes, win32api, win32con, win32job, mcp.os.win32.utilities; print('pywin32 ok')"
 if ($LASTEXITCODE -ne 0) { throw "pywin32 as pruned does not import" }
-# The launchers: lookpa.cmd (the Start menu entry) starts the brain through
-# lookpa-brain.cmd and asks for tasks; bin\lookpa-brain.cmd runs that one
+# On-device speech: the packages load, and the brain agrees they are all here.
+& $Python -I -B -c "import numpy, onnxruntime, onnx_asr; from lookpa.audio import local_speech; assert local_speech.python_supported() and local_speech.runtime_available(); print('speech', onnxruntime.__version__)"
+if ($LASTEXITCODE -ne 0) { throw "the bundled speech packages do not import" }
+# This machine may have the Visual C++ runtime installed; a clean PC does not.
+& $HostPython -I (Join-Path $Root "scripts\ci\check_msi.py") runtime $PyDir
+if ($LASTEXITCODE -ne 0) { throw "the bundled brain needs a Visual C++ runtime DLL that is not in the package (see above)" }
+# The terminal launchers: lookpa.cmd starts the brain through
+# lookpa-brain.cmd and asks for typed tasks, dry-run only; bin\lookpa-brain.cmd runs that one
 # from PATH, which holds only bin\ (public #1105). cmd.exe runs them, so no
 # new program ships. Written with CRLF line ends: cmd can miss a `goto` label
 # in a file with LF only, whatever the checkout's line ends are.
@@ -255,7 +289,7 @@ $Body = $LicenseText.Replace('\', '\\').Replace('{', '\{').Replace('}', '\}') -r
 
 # Nothing in the package may name the checkout or the stage folder: fail the
 # build if any file does. The cargo home (the build user's profile) is checked
-# in the files we build ourselves: the client, the brain's own package, its
+# in the files we build ourselves: the tray app, the client, the brain's own package, its
 # dist-info and the launcher. Not in the prebuilt PyPI wheels: their Rust
 # extensions (cryptography, pydantic-core, rpds-py) are built by their
 # maintainers on GitHub-hosted runners and carry that runner's
@@ -275,8 +309,8 @@ if ($Hits) {
   throw "build-machine paths left in the package (see above)"
 }
 
-# What still ships unsigned: the client (until it has a code-signing
-# certificate) and the compiled parts of some dependency wheels. Smart App
+# What still ships unsigned: the tray app and the client (until there is a
+# code-signing certificate) and the compiled parts of some dependency wheels. Smart App
 # Control judges these by reputation, not signature.
 $Unsigned = @(Get-ChildItem -LiteralPath $Stage -Recurse -File | Where-Object $PeFilter |
   Where-Object { (Get-AuthenticodeSignature -LiteralPath $_.FullName).Status -ne "Valid" })

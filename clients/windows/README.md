@@ -116,13 +116,31 @@ particular apps, Windows versions and display configurations.
 ## Packaging
 
 `packaging/build-msi.ps1` builds `LookPa-<version>-x64.msi` (WiX 5, pinned):
-the release client in `bin\` (added to PATH), the python.org Windows
-embeddable Python in `brain\python\` (version and SHA-256 pinned in the
-script), the brain and its dependencies next to it, `lookpa-brain.cmd`
-to start it on loopback, and `lookpa.cmd`, the Start menu entry. Only
-`bin\` goes on PATH, so `bin\lookpa-brain.cmd` runs the brain launcher one
-folder up: `lookpa-brain.cmd` (arguments pass through, e.g. `--port 8799`)
-and `lookpa-windows` both work by name in a new terminal (public #1105).
+the release tray app and client in `bin\` (added to PATH), the python.org
+Windows embeddable Python in `brain\python\` (version and SHA-256 pinned in
+the script), the brain and its dependencies next to it, on-device speech
+included, and two terminal launchers: `lookpa-brain.cmd` starts the brain on
+loopback, and `lookpa.cmd` asks for typed tasks in dry-run. The Start menu
+entry opens the tray app. Only `bin\` goes on PATH, so
+`bin\lookpa-brain.cmd` runs the brain launcher one folder up:
+`lookpa-brain.cmd` (arguments pass through, e.g. `--port 8799`),
+`lookpa-windows` and `lookpa-tray` all work by name in a new terminal
+(public #1105).
+
+- **The tray app finds the brain.** It uses `LOOKPA_PYTHON` if set, else a
+  source checkout's `.venv` or the installer's `brain\python\python.exe`, in
+  its own folder or one above it.
+- **First start.** The speech model is not in the MSI. When it is missing, the
+  tray app asks first, states the size (about 670 MB, from huggingface.co) and
+  shows Windows' progress window with a Cancel button. The brain's own
+  `lookpa speech-model install` does the download and checks every file
+  against a pinned SHA-256. No internet, a full disk or Cancel leaves no
+  half-finished model, and Start asks again. If Claude Code is missing or
+  signed out (and the planner needs it), a message says so and offers the
+  install page or the sign-in.
+- **Uninstall.** Removes the programs, the bundled Python, the Start menu entry
+  and the PATH entry. It keeps each user's settings, logs and speech model;
+  [docs/windows.md](../../docs/windows.md#uninstall) says where they are.
 
 - **Started by hand.** `lookpa-windows` run from a terminal, without
   `--fake`, starts the bundled brain itself when nothing listens at `--brain`
@@ -133,13 +151,13 @@ and `lookpa-windows` both work by name in a new terminal (public #1105).
   stops it when the run ends; the brain also exits when the client's pipe to
   it closes. If the brain exits before it listens, never listens, or dies
   during the run, the error ends with the brain's own output, one `brain:`
-  line each. `--fake` never starts one (it is the Start menu entry's check),
+  line each. `--fake` never starts one (it is `lookpa.cmd`'s check),
   and a client outside an install adds how to start a brain to "cannot reach
   the brain".
 
-- **The brain proves it is ours.** A brain the client or the Start menu entry
-  starts gets a fresh 32-byte owner token in `LOOKPA_OWNER_TOKEN` (the
-  entry makes it with the bundled Python). Every client run sends a fresh
+- **The brain proves it is ours.** A brain the tray app, the client or
+  `lookpa.cmd` starts gets a fresh 32-byte owner token in
+  `LOOKPA_OWNER_TOKEN`. Every client run sends a fresh
   nonce and HMAC-SHA256(token, "lookpa owner app\n" + nonce) in
   `session.create` and needs HMAC-SHA256(token, "lookpa owner brain\n" +
   nonce) back in `session.created`: the Mac app's handshake. Until then the
@@ -152,16 +170,16 @@ and `lookpa-windows` both work by name in a new terminal (public #1105).
   "brain not verified: this launch did not start the brain".
 
 - **A second launch.** A brain started with a token serves only the
-  LookPa that started it. A second Start menu launch, or
-  `lookpa-windows` in a terminal, while that brain runs is refused by
-  it: the client says "another LookPa is running ... Close that LookPa
+  LookPa that started it. A second `lookpa.cmd`, or
+  `lookpa-windows` in a terminal, on the same port while that brain runs is
+  refused by it: the client says "another LookPa is running ... Close that LookPa
   first (on Windows, the "LookPa brain" window on the taskbar)" and exits
-  3, and the Start menu entry prints "LookPa is already running" at once
+  3, and `lookpa.cmd` prints "LookPa is already running" at once
   instead of waiting a minute for a second brain that cannot get the port.
   If the first launch's brain window was closed, `lookpa-windows` starts
   its own brain with a fresh token.
 
-- **Keys and hosted services.** The brain the client or the Start menu entry
+- **Keys and hosted services.** The brain the client or `lookpa.cmd`
   starts keeps the keys set in the shell (that is where the planner's key
   lives on Windows), but runs with `serve --only-named-hosted`: the safety
   check and speech-to-text use a hosted model only when you named one
@@ -180,34 +198,38 @@ and `lookpa-windows` both work by name in a new terminal (public #1105).
 - **What a user sees.** The installer shows the license, its progress and a
   last page that says where LookPa was installed and that it is in the
   Start menu (WiX's UI extension, pinned to the WiX version). The Start menu
-  entry "LookPa" (all users) runs `lookpa.cmd`. It first says that the
-  Windows preview plans each task and shows what it would do, and does not
-  click or type yet. It starts the brain in its own minimized window through
-  `lookpa-brain.cmd`, unless a brain already answers. It waits up to a
-  minute for the connection check to pass (`lookpa-windows --fake` with no
-  task: fake backends, so the check installs no input hooks and captures no
-  screen), then asks for tasks and runs each one with `lookpa-windows` in
-  dry-run. `cmd.exe` runs both launchers, so no new program ships for them;
-  the build writes them with CRLF line ends. Apps and features lists LookPa
-  with links to the project and its issues, and removes it.
+  entry "LookPa" (all users) opens `bin\lookpa-tray.exe`, which has no console
+  window: an icon next to the clock, with a short welcome the first time. Apps
+  and features lists LookPa and removes it.
+- **Typed tasks in a terminal.** `lookpa.cmd` in the install folder starts the
+  brain in its own minimized window through `lookpa-brain.cmd`, unless a
+  brain already answers. It waits up to a minute for the connection check to
+  pass (`lookpa-windows --fake` with no task: fake backends, so the check
+  installs no input hooks and captures no screen), then asks for tasks and
+  runs each one with `lookpa-windows` in dry-run: nothing is clicked or typed.
+  The build writes both launchers with CRLF line ends.
 - **Package check.** Before installing anything, the `msi` CI job and the
   release job run `scripts/ci/check_msi.py tables` on the built MSI. It reads
-  the MSI's own database and fails unless it ships `lookpa.cmd`, both
-  `lookpa-brain.cmd` copies, the client, the brain's `python.exe` and
-  `LICENSE.txt`, the Start menu entry running `lookpa.cmd`, the PATH entry,
-  the setup pages and the upgrade code. The v0.2.0 MSI had no launchers, no
-  Start menu entry and no setup pages (public #1440, #1462). The same script
+  the MSI's own database and fails unless it ships the tray app, the client,
+  `lookpa.cmd`, both `lookpa-brain.cmd` copies, the brain's `python.exe`, the
+  speech engine with its C++ runtime and `LICENSE.txt`, the Start menu entry
+  opening the tray app, the PATH entry, the setup pages and the upgrade code.
+  The same script
   runs locally with msitools: `python3 scripts/ci/check_msi.py tables <msi>`.
-- **No Visual C++ runtime needed.** The client links the C runtime in
+- **No Visual C++ runtime needed.** The tray app and the client link the C runtime in
   (`+crt-static`): a clean Windows has no Visual C++ runtime, and the
   v0.2.0 client needed `VCRUNTIME140.dll`. The CI runners have that runtime,
-  so the build checks the client's imports (`check_msi.py imports`) instead.
+  so the build checks the programs' imports (`check_msi.py imports`) instead.
+  ONNX Runtime, the speech engine, needs `msvcp140.dll` and `msvcp140_1.dll`:
+  both come from the hash-locked `msvc-runtime` wheel, must carry Microsoft's
+  signature, and go next to the bundled `python.exe`. `check_msi.py runtime`
+  fails the build if any bundled file needs a runtime DLL that is not there.
 - **Install check.** The `msi` CI job and the release job run
   `packaging/check-msi.ps1` on the runner after the build. It installs the
   MSI silently and checks the Apps and features entry (name, version,
   publisher, uninstall command), the Start menu entry and its target, the
-  installed files, that the installed brain imports, and, with the PATH a
-  new terminal gets, that `lookpa-brain.cmd` and `lookpa-windows` are
+  installed files, that the installed brain and speech packages import, and,
+  with the machine PATH, that `lookpa-brain.cmd` and `lookpa-windows` are
   found by name and the brain starts by name. Then it uninstalls
   and checks that the entry, the Start menu entry and the folder are gone.
 
@@ -245,9 +267,10 @@ and `lookpa-windows` both work by name in a new terminal (public #1105).
   headers and the other extension modules are left out. The build, and the
   install check on the installed copy, import these modules and fail if they
   do not load.
-- **Still unsigned:** the client and the compiled parts of some dependency
-  wheels (cffi, cryptography, msgpack, pillow, pydantic-core, pywin32,
-  rpds-py, websockets). The build prints them; Smart App Control judges those
+- **Still unsigned:** the MSI, the tray app, the client and the compiled parts
+  of some dependency wheels (cffi, cryptography, msgpack, numpy, onnxruntime,
+  pillow, pydantic-core, pywin32, rpds-py, websockets). Windows SmartScreen
+  is expected to warn when someone opens a downloaded copy. The build prints them; Smart App Control judges those
   by reputation.
 - **Isolated brain:** `lookpa-brain.cmd` runs `python.exe -I -B`, so user
   site-packages, `PYTHONPATH` and `PYTHONUSERBASE` cannot load code into it.

@@ -77,8 +77,8 @@ dependencies = [
 # Live microphone input. Not needed for --voice-file.
 voice = ["sounddevice==0.5.6"]
 # On-device speech-to-text (audio/local_speech.py), about 121 MB. Not in the
-# default dependencies: LookPa.dmg's brain ships with these pins (hashed in
-# scripts/brain-lock.txt) and install.sh adds them on Python 3.12 or 3.13.
+# default dependencies: the brains in LookPa.dmg and the Windows installer ship
+# with these pins (hashed in scripts/brain-lock*.txt) and install.sh adds them on Python 3.12 or 3.13.
 # Nothing installs them at runtime. onnx-asr has the preprocessing and
 # decoding of each model family. 1.23.2 is the last ONNX Runtime with Intel
 # Mac wheels; it has wheels for Python up to 3.13.
@@ -93,6 +93,11 @@ local-stt = [
   "coloredlogs==15.0.1; python_version >= '3.12' and python_version < '3.14'",
   "humanfriendly==10.1; python_version >= '3.12' and python_version < '3.14'",
   "packaging==26.4; python_version >= '3.12' and python_version < '3.14'",
+  # humanfriendly's Windows-only dependency.
+  "pyreadline3==3.6.1; python_version >= '3.12' and python_version < '3.14' and sys_platform == 'win32'",
+  # Microsoft's C++ runtime DLLs. ONNX Runtime needs msvcp140.dll and
+  # msvcp140_1.dll, which a clean Windows does not have.
+  "msvc-runtime==14.51.36231; python_version >= '3.12' and python_version < '3.14' and sys_platform == 'win32'",
 ]
 # coverage: the CI gate's coverage floor (make ci-python); no dependencies of its own.
 dev = ["pytest==9.2.0", "iniconfig==2.3.1", "packaging==26.4", "pluggy==1.7.0", "pygments==2.21.0",

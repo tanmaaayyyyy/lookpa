@@ -20,7 +20,7 @@ spec = importlib.util.spec_from_file_location("check_msi", ROOT / "scripts" / "c
 check_msi = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check_msi)
 
-BIN, BRAIN, PY = "dBin", "dBrain", "dPy"
+BIN, BRAIN, PY, ORT = "dBin", "dBrain", "dPy", "dOrt"
 
 
 def rows(*cols: str):
@@ -42,11 +42,12 @@ def good() -> dict:
             d(BIN, "INSTALLFOLDER", "bin"),
             d(BRAIN, "INSTALLFOLDER", "brain"),
             d(PY, BRAIN, "pyth~1|python"),
+            d(ORT, PY, "Lib\\site-packages\\onnxruntime\\capi"),
         ],
         "Component": [
             c(k, v) for k, v in (("cLaunch", "INSTALLFOLDER"), ("cBrain", "INSTALLFOLDER"), ("cLic", "INSTALLFOLDER"))
         ]
-        + [c("cBinBrain", BIN), c("cExe", BIN), c("cPy", PY)],
+        + [c("cBinBrain", BIN), c("cExe", BIN), c("cTray", BIN), c("cPy", PY), c("cOrt", ORT)],
         "File": [
             f("fLaunch", "cLaunch", "abcd.cmd|lookpa.cmd"),
             f("fBrain", "cBrain", "efgh.cmd|lookpa-brain.cmd"),
@@ -54,13 +55,17 @@ def good() -> dict:
             f("fBinBrain", "cBinBrain", "ijkl.cmd|lookpa-brain.cmd"),
             f("fExe", "cExe", "mnop.exe|lookpa-windows.exe"),
             f("fPy", "cPy", "python.exe"),
+            f("fTray", "cTray", "qrst.exe|lookpa-tray.exe"),
+            f("fCpp", "cPy", "msvcp140.dll"),
+            f("fCpp1", "cPy", "msvcp1~1.dll|msvcp140_1.dll"),
+            f("fOrt", "cOrt", "onnxr~1.dll|onnxruntime.dll"),
         ],
         "Shortcut": [
             {
                 "Shortcut": "LookPaStart",
                 "Directory_": "ProgramMenuFolder",
                 "Name": "LookPa",
-                "Target": "[INSTALLFOLDER]lookpa.cmd",
+                "Target": "[INSTALLFOLDER]bin\\lookpa-tray.exe",
             }
         ],
         "Environment": [{"Environment": "LookPaPath", "Name": "=-*PATH", "Value": "[~];[INSTALLFOLDER]bin"}],
@@ -71,10 +76,10 @@ def good() -> dict:
                 "Action": "SetWIXUI_EXITDIALOGOPTIONALTEXT",
                 "Type": "51",
                 "Source": "WIXUI_EXITDIALOGOPTIONALTEXT",
-                "Target": "LookPa is installed in [INSTALLFOLDER]. Start it from the Start menu: LookPa.",
+                "Target": "LookPa is installed in [INSTALLFOLDER]. Open LookPa from the Start menu: its icon appears next to the clock.",
             }
         ],
-        "Property": [{"Property": "UpgradeCode", "Value": "{8CE23E8A-4ACA-422D-93C7-FC73103F1D20}"}],
+        "Property": [{"Property": "UpgradeCode", "Value": "{87B8EB71-867C-4D9D-89FE-D0094B159735}"}],
     }
 
 
@@ -115,8 +120,11 @@ def test_the_v020_package_fails_on_every_missing_piece():
         # The brain launcher in the top folder only: not found by name on PATH.
         (lambda t: t["File"].pop(3), "no bin\\lookpa-brain.cmd"),
         (lambda t: t["File"].pop(5), "brain\\python\\python.exe"),
+        (lambda t: t["File"].pop(6), "no bin\\lookpa-tray.exe"),
+        (lambda t: t["File"].pop(8), "msvcp140_1.dll"),
+        (lambda t: t["File"].pop(9), "onnxruntime.dll"),
         (lambda t: t["Component"][0].update(Directory_=BIN), "no lookpa.cmd"),
-        (lambda t: t["Shortcut"][0].update(Target="[INSTALLFOLDER]lookpa-brain.cmd"), "no Start menu entry"),
+        (lambda t: t["Shortcut"][0].update(Target="[INSTALLFOLDER]lookpa.cmd"), "no Start menu entry"),
         (lambda t: t["Shortcut"][0].update(Directory_="DesktopFolder"), "no Start menu entry"),
         (lambda t: t["Environment"][0].update(Value="[INSTALLFOLDER]"), "PATH"),
         (lambda t: t["InstallUISequence"].pop(), "ExitDialog"),
@@ -133,7 +141,7 @@ def test_each_missing_piece_fails(change, needle):
 
 def test_a_shortcut_to_the_file_key_and_a_dot_folder_pass():
     t = good()
-    t["Shortcut"][0]["Target"] = "[#fLaunch]"
+    t["Shortcut"][0]["Target"] = "[#fTray]"
     # "." adds no folder; "target:source" keeps the target.
     t["Directory"].append({"Directory": "dSame", "Directory_Parent": "INSTALLFOLDER", "DefaultDir": ".:src"})
     t["Component"][0]["Directory_"] = "dSame"
@@ -180,6 +188,27 @@ def test_the_client_must_not_need_the_visual_cpp_runtime():
     assert check_msi.runtime_imports(pe(static)) == []
     with pytest.raises(ValueError):
         check_msi.pe_imports(b"#!/bin/sh\n")
+
+
+def test_the_bundled_python_must_hold_the_runtime_its_packages_need(tmp_path):
+    """ONNX Runtime needs msvcp140*.dll. They are on the build machine but not
+    on a clean PC, so the check looks next to python.exe only."""
+    capi = tmp_path / "Lib/site-packages/onnxruntime/capi"
+    capi.mkdir(parents=True)
+    (tmp_path / "python.exe").write_bytes(pe(["VCRUNTIME140.dll"]))
+    (tmp_path / "vcruntime140.dll").write_bytes(pe(["KERNEL32.dll"]))
+    (capi / "onnxruntime.dll").write_bytes(pe(["MSVCP140.dll", "VCRUNTIME140.dll"]))
+    # numpy's renamed copy is its own business: it ships in numpy.libs.
+    (capi / "other.pyd").write_bytes(pe(["msvcp140-a4c2229bdc2a2a63.dll"]))
+    (found,) = check_msi.missing_runtime(tmp_path)
+    assert "onnxruntime.dll needs MSVCP140.dll" in found
+    (tmp_path / "msvcp140.dll").write_bytes(pe(["KERNEL32.dll"]))
+    assert check_msi.missing_runtime(tmp_path) == []
+
+
+def test_the_upgrade_code_is_the_one_in_the_package():
+    wxs = (ROOT / "clients/windows/packaging/LookPa.wxs").read_text(encoding="utf-8")
+    assert f'UpgradeCode="{check_msi.UPGRADE_CODE.strip("{}")}"' in wxs
 
 
 def test_the_command_line_exits_1_and_names_the_dll(tmp_path):
@@ -317,11 +346,12 @@ def test_ci_and_release_check_the_tables_before_installing():
         assert job.index('throw "the MSI is incomplete', at) < job.index("check-msi.ps1"), name
 
 
-def test_the_build_links_the_c_runtime_in_and_checks_the_client():
+def test_the_build_links_the_c_runtime_in_and_checks_the_programs():
     script = (ROOT / "clients/windows/packaging/build-msi.ps1").read_text(encoding="utf-8")
     flags = re.search(r'\$env:RUSTFLAGS = "([^"]*)"', script).group(1)
     assert "-C target-feature=+crt-static" in flags
     copied = script.index('-Destination (Join-Path $Stage "bin")')
-    check = script.index('check_msi.py") imports (Join-Path $Stage "bin\\lookpa-windows.exe")')
+    check = script.index('check_msi.py") imports (Join-Path $Stage "bin\\$Program.exe")')
     assert copied < check < script.index("4/4 MSI")
-    assert 'throw "the client needs a Visual C++ runtime DLL' in script[check:]
+    assert 'throw "$Program needs a Visual C++ runtime DLL' in script[check:]
+    assert check < script.index('check_msi.py") runtime $PyDir') < script.index("4/4 MSI")

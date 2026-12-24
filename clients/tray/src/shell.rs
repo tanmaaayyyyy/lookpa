@@ -201,6 +201,29 @@ pub fn message_box(hwnd: HWND, title: &str, text: &str, yes_no: bool) -> bool {
     unsafe { MessageBoxW(Some(hwnd), PCWSTR(t.as_ptr()), PCWSTR(c.as_ptr()), style) == IDYES }
 }
 
+/// A yes/no question from any thread, with Yes as the default button.
+pub fn ask(title: &str, text: &str) -> bool {
+    dialog(title, text, MB_YESNO | MB_ICONQUESTION) == IDYES
+}
+
+/// A message from any thread.
+pub fn tell(title: &str, text: &str) {
+    dialog(title, text, MB_OK | MB_ICONINFORMATION);
+}
+
+fn dialog(title: &str, text: &str, style: MESSAGEBOX_STYLE) -> MESSAGEBOX_RESULT {
+    let (t, c) = (wide(text), wide(title));
+    // SAFETY: both strings outlive the call; there is no owner window.
+    unsafe {
+        MessageBoxW(
+            None,
+            PCWSTR(t.as_ptr()),
+            PCWSTR(c.as_ptr()),
+            style | MB_TOPMOST | MB_SETFOREGROUND,
+        )
+    }
+}
+
 /// Register the global hotkey; Err says why in words.
 pub fn register_hotkey(hwnd: HWND, id: i32, hk: crate::hotkey::Hotkey, text: &str) -> Result<(), String> {
     // SAFETY: plain registration on our own window.

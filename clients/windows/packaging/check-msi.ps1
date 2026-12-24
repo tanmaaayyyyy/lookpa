@@ -7,9 +7,9 @@
   installs the MSI silently and checks:
   - Apps and features lists LookPa (an uninstall entry named LookPa, with
     its version and the uninstall command);
-  - the Start menu entry "LookPa" points at lookpa.cmd in the install folder;
+  - the Start menu entry "LookPa" opens bin\lookpa-tray.exe in the install folder;
   - the installed files are there, and the installed brain imports, with the
-    parts of pywin32 that mcp uses;
+    parts of pywin32 that mcp uses and the on-device speech packages;
   - bin\ is on the machine PATH, and lookpa-brain.cmd and lookpa-windows.exe
     found by name there are the installed ones;
   - removing it takes away the entry, the Start menu entry, the folder and the
@@ -65,7 +65,7 @@ if ($Entry.Publisher -ne "LookPa") { throw "Apps and features: publisher '$($Ent
 if (-not ($Entry.UninstallString -match "MsiExec\.exe")) { throw "Apps and features: no uninstall command ($($Entry.UninstallString))" }
 Write-Host "Apps and features: $($Entry.DisplayName) $($Entry.DisplayVersion)"
 
-foreach ($f in @("lookpa.cmd", "lookpa-brain.cmd", "bin\lookpa-brain.cmd", "bin\lookpa-windows.exe", "brain\python\python.exe", "LICENSE.txt")) {
+foreach ($f in @("lookpa.cmd", "lookpa-brain.cmd", "bin\lookpa-brain.cmd", "bin\lookpa-tray.exe", "bin\lookpa-windows.exe", "brain\python\python.exe", "LICENSE.txt")) {
   if (-not (Test-Path -LiteralPath (Join-Path $InstallDir $f))) { throw "missing after install: $f" }
 }
 
@@ -84,7 +84,9 @@ if ((Get-MachinePathEntries) -notcontains $BinDir) { throw "machine PATH is miss
 # with no launcher in it, so only the installed copy can answer (public #1131).
 Push-Location -LiteralPath $env:TEMP
 $OldPath = $env:Path
-$env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
+# The machine PATH alone: it is the part the installer changes, and cmd.exe
+# finds nothing once PATH passes 8191 characters, as a long user PATH can.
+$env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine")
 try {
   foreach ($Name in @("lookpa-brain.cmd", "lookpa-windows.exe")) {
     $Found = @(& where.exe $Name 2>$null)
@@ -107,13 +109,15 @@ if ($Launcher -match "[^\r]`n") { throw "lookpa.cmd was installed with LF-only l
 
 if (-not (Test-Path -LiteralPath $Shortcut)) { throw "no Start menu entry at $Shortcut" }
 $Link = (New-Object -ComObject WScript.Shell).CreateShortcut($Shortcut)
-$Want = Join-Path $InstallDir "lookpa.cmd"
+$Want = Join-Path $InstallDir "bin\lookpa-tray.exe"
 if ($Link.TargetPath -ne $Want) { throw "the Start menu entry points at '$($Link.TargetPath)', expected '$Want'" }
 Write-Host "Start menu: LookPa -> $($Link.TargetPath)"
 
 $Python = Join-Path $InstallDir "brain\python\python.exe"
 & $Python -I -B -c "import lookpa.cli, pywintypes, win32api, win32con, win32job, mcp.os.win32.utilities; print('installed brain imports')"
 if ($LASTEXITCODE -ne 0) { throw "the installed brain does not import" }
+& $Python -I -B -c "import numpy, onnxruntime, onnx_asr; print('installed speech packages import')"
+if ($LASTEXITCODE -ne 0) { throw "the installed speech packages do not import" }
 
 Write-Host "uninstall"
 Invoke-Msiexec @("/x", "`"$Msi`"", "/qn", "/norestart", "/l*v", "`"$(Join-Path $Logs 'uninstall.log')`"")

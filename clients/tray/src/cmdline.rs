@@ -35,10 +35,15 @@ pub fn brain_url(port: u16) -> String {
     format!("ws://127.0.0.1:{port}/v1/session")
 }
 
+/// How the tray runs the brain's Python. `-u` and `-X utf8` are flags and not
+/// PYTHONUNBUFFERED and PYTHONIOENCODING because the installer's embeddable
+/// Python ignores every PYTHON* variable, and the tray reads what is printed.
+pub const PYTHON_FLAGS: [&str; 4] = ["-u", "-X", "utf8", "-B"];
+
 /// Speech to text and the safety checker run on this PC. The brain's defaults
 /// are cloud ones, which would send the voice and commands out on any OpenAI
 /// key found in the environment.
-const LOCAL_STT: &str = "parakeet:v3";
+const LOCAL_STT: &str = crate::setup::SPEECH_MODEL;
 const LOCAL_DECIDER: &str = "local";
 /// Live brings its own ears, and the brain refuses it while on-device speech
 /// is set. The scripted recognizer hears nothing and sends nothing anywhere.
@@ -53,11 +58,10 @@ pub fn listen_consent(listen: Listen) -> Option<Consent> {
     }
 }
 
-/// Arguments after the Python executable: `-B -m lookpa.cli serve ...`.
+/// Arguments after the Python executable: [`PYTHON_FLAGS`], then `-m lookpa.cli serve ...`.
 pub fn brain_args(s: &Settings) -> Vec<String> {
-    let mut args: Vec<String> = ["-B", "-m", "lookpa.cli", "serve", "--host", "127.0.0.1", "--port"]
-        .map(String::from)
-        .into();
+    let serve = ["-m", "lookpa.cli", "serve", "--host", "127.0.0.1", "--port"];
+    let mut args: Vec<String> = PYTHON_FLAGS.iter().chain(&serve).map(|a| a.to_string()).collect();
     args.push(s.port.to_string());
     let stt = if s.listen == Listen::Live { NO_STT } else { LOCAL_STT };
     args.extend(["--stt", stt, "--decider", LOCAL_DECIDER].map(String::from));
@@ -126,7 +130,7 @@ mod tests {
             planner: String::new(),
             ..Settings::default()
         });
-        assert_eq!(a[..4], ["-B", "-m", "lookpa.cli", "serve"]);
+        assert_eq!(a[..7], ["-u", "-X", "utf8", "-B", "-m", "lookpa.cli", "serve"]);
         let at = |flag: &str| a.iter().position(|x| x == flag).map(|i| a[i + 1].as_str());
         assert_eq!(at("--host"), Some("127.0.0.1"));
         assert_eq!(at("--port"), Some("8801"));
