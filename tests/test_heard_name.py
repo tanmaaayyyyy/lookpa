@@ -41,7 +41,7 @@ def test_a_clear_mishearing_becomes_lookpa(heard, text):
         "look PA laws up",
         "lookup a word",
         "Book a table at La Lupa",
-        "go to lookpa.com and mail me@lukpa.org",
+        "go to lookpa.com and mail lukpa@example.com or me@lukpa",
         "open lookpa-windows",
     ],
 )
