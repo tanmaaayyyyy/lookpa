@@ -15,8 +15,10 @@ pub enum Event {
     /// Both children are up and the brain answers.
     Launched,
     StartFailed(String),
-    /// A child stopped by itself while running.
+    /// A child stopped by itself while running, and not on purpose.
     ChildExited(String),
+    /// The voice client ended the way it should (Esc twice, or Live's time limit).
+    Finished,
     StopRequested,
 }
 
@@ -27,9 +29,23 @@ pub fn next(state: &TrayState, event: &Event) -> TrayState {
         (Starting, Event::Launched) => Running,
         (Starting, Event::StartFailed(why)) => Error(why.clone()),
         (Running, Event::ChildExited(why)) => Error(why.clone()),
-        (Starting | Running, Event::StopRequested) => Idle,
+        (Starting | Running, Event::StopRequested) | (Running, Event::Finished) => Idle,
         // Anything else is stale (a late result of a start the user cancelled).
         (other, _) => other.clone(),
+    }
+}
+
+/// What it means that a child is gone. The voice client ends with code 0 only
+/// when it was told to stop; the brain never ends by itself.
+pub fn ended(child: &str, is_client: bool, code: Option<i32>, log: &str) -> Event {
+    match code {
+        Some(0) if is_client => Event::Finished,
+        // Windows ends a crashed program with an 0xC... code and no last words.
+        Some(c) if (c as u32) >> 28 == 0xC => Event::ChildExited(format!(
+            "{child} crashed (code {:08X}). Choose Start to go on.",
+            c as u32
+        )),
+        _ => Event::ChildExited(crate::logs::explain(child, log)),
     }
 }
 
@@ -86,6 +102,44 @@ mod tests {
         assert_eq!(
             next(&Running, &Event::ChildExited("the brain stopped".into())),
             Error("the brain stopped".into())
+        );
+    }
+
+    #[test]
+    fn esc_twice_is_a_normal_stop_whatever_the_log_ends_with() {
+        for log in [
+            "stopped: Esc pressed twice\n",
+            "stopped: Esc pressed twice\nlog: confirm true\n",
+        ] {
+            let e = ended("The voice client", true, Some(0), log);
+            assert_eq!(next(&Running, &e), Idle);
+        }
+        assert_eq!(next(&Idle, &Event::Finished), Idle, "late");
+    }
+
+    #[test]
+    fn a_crash_or_a_failure_still_shows_an_error() {
+        let error = |e: &Event| matches!(next(&Running, e), Error(_));
+        let crash = ended(
+            "The voice client",
+            true,
+            Some(0xC000_0005_u32 as i32),
+            "microphone off\n",
+        );
+        assert!(
+            error(&crash) && format!("{crash:?}").contains("crashed (code C0000005)"),
+            "{crash:?}"
+        );
+        assert!(error(&ended(
+            "The voice client",
+            true,
+            Some(1),
+            "error: no microphone\n"
+        )));
+        assert!(error(&ended("The voice client", true, None, "")));
+        assert!(
+            error(&ended("The brain", false, Some(0), "")),
+            "the brain never ends by itself"
         );
     }
 

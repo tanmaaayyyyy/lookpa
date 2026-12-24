@@ -98,6 +98,8 @@ pub const BRAIN_TO_CLIENT: [&str; 15] = [
 
 /// Capabilities every client has; `live` and `voice.out` are added by a Live run only.
 pub const CAPABILITIES: [&str; 2] = ["ax.query", "ax.elements"];
+/// The client can name the one element a Drive line lands on (`AxQuery` `at`, `focus`).
+pub const CAP_PROBE: &str = "ax.probe";
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]
@@ -434,6 +436,13 @@ pub struct AxQuery {
     pub query_id: String,
     #[serde(default)]
     pub app: Option<String>,
+    /// Only the element under this point (frame pixels). Drive only, for
+    /// clients with `ax.probe`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<[i64; 2]>,
+    /// Only the element with keyboard focus, as `at`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub focus: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

@@ -69,7 +69,8 @@ def test_spoken_request_without_key_says_no_key_not_speech_failure(monkeypatch):
     [
         (
             "windows",
-            "No key for OpenRouter. Run setx OPENROUTER_API_KEY <your key> in a terminal, then start LookPa again.",
+            "No key for OpenRouter. Click the LookPa icon, then AI account, and choose OpenRouter. "
+            "Without the tray app: setx OPENROUTER_API_KEY <your key>, then start LookPa again.",
         ),
         (
             "linux",

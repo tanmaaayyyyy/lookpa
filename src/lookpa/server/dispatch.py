@@ -1,8 +1,10 @@
 """Per-run bridge from the streaming planner to an acknowledging client."""
 
+import asyncio
 import base64
 import math
 import os
+import time
 import uuid
 from contextlib import suppress
 from io import BytesIO
@@ -17,6 +19,7 @@ from ..commands import COORD_VERBS, ELEMENT_REF_VERBS, GUIDE_VERBS, MUTATING, Co
 from ..elements import _clean_text
 from ..platforms import resolve_platform
 from ..act.keys import normalize_key
+from ..safety import landing
 from ..safety.gate import MODIFIER_KEYS, SafetyGate, _unside
 from ..tasks.routines import Recording
 
@@ -190,7 +193,7 @@ class WireGate(SafetyGate):
         return approved is True
 
     async def finalize(self, cmd, v):
-        v = self.ordered_verdict(cmd, v)
+        v = await self.settled(cmd, self.ordered_verdict(cmd, v))
         s = self.s
         await s.emit(
             "computer.safety.finished",
@@ -199,7 +202,33 @@ class WireGate(SafetyGate):
             risk=v.risk,
             reason=v.reason,
         )
-        return await super().finalize(cmd, v)
+        return await self.conclude(cmd, v)
+
+    async def settled(self, cmd, v):
+        """The verdict once the client named what the line lands on
+        (safety/landing.py); `v` when it cannot."""
+        s = self.s
+        if (
+            "ax.probe" not in s.capabilities
+            or s.mode != "drive"
+            or v.action == "deny"
+            or not self.confirmations
+            or not landing.can_probe(cmd)
+        ):
+            return v
+        at = landing.probe_point(cmd)
+        if at is None:
+            # Focus follows a Tab or a click a moment later: the field before
+            # it must neither settle this line nor make it ask.
+            await asyncio.sleep(max(0.0, s.focus_moved_t + FOCUS_SETTLE_S - time.monotonic()))
+        el = await s.ax_probe(at)
+        settled = landing.settle(self, cmd, v, el)
+        if v.action != "confirm" or settled.action != "confirm" or (at is not None and landing.names_target(el)):
+            return settled
+        # A browser builds its element tree on the first question, and a slow
+        # page moves focus late: look once more before asking the user.
+        await asyncio.sleep(PROBE_RETRY_S)
+        return landing.settle(self, cmd, v, await s.ax_probe(at))
 
 
 class DryRunOnly(ValueError):
@@ -241,9 +270,12 @@ class MissingKey(ValueError):
             # inherited keys from it: a variable would never reach it.
             super().__init__(f"No key for {name}. Paste it in Settings > Models.")
         elif platform == "windows":
-            # The Windows client has no settings screen. The brain keeps the
-            # user's environment, and setx keeps the key for every later start.
-            super().__init__(f"No key for {name}. Run setx {env} <your key> in a terminal, then start LookPa again.")
+            # The tray app keeps the key (Credential Manager). Without the tray
+            # the brain reads the user's environment, where setx puts it.
+            super().__init__(
+                f"No key for {name}. Click the LookPa icon, then AI account, and choose {name}. "
+                f"Without the tray app: setx {env} <your key>, then start LookPa again."
+            )
         elif platform == "linux":
             super().__init__(f"No key for {name}. Run export {env}=<your key>, then start LookPa from that terminal.")
         else:
@@ -404,6 +436,8 @@ STALE_TARGET_HINT = (  # not in RECOVERY_HINTS: that table is for refusals recov
     "repeating it."
 )
 MAX_RECOVERIES = 2  # refusals in a row before the task stops
+FOCUS_SETTLE_S = 0.3  # a focus move shows in the app by then
+PROBE_RETRY_S = 0.4  # before a second look at a target the client could not name
 FOCUS_REPORT_LAG_S = 1.2  # a client.state this long after a focus move reflects it
 
 

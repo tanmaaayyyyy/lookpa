@@ -1,8 +1,11 @@
 //! The tray app: window, icon, menu, hotkey and the start/stop flow.
 
+use crate::account::{self, Account, Plan, VENDORS, Vendor};
 use crate::cmdline;
 use crate::hotkey;
+use crate::keys;
 use crate::launch::{self, Logs, Running, StartPlan};
+use crate::panel::{self, Panel};
 use crate::settings::{self, Listen, Mode, Settings};
 use crate::setup;
 use crate::shell::{self, Menu};
@@ -21,6 +24,8 @@ use windows::core::{PCWSTR, w};
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_WORKER: u32 = WM_APP + 2;
 const WM_POKE: u32 = WM_APP + 3;
+/// The welcome's "Start LookPa".
+const WM_START: u32 = WM_APP + 4;
 const TIMER_ID: usize = 1;
 const HOTKEY_ID: i32 = 1;
 
@@ -29,6 +34,8 @@ const ID_SIGN_IN: u32 = 2;
 const ID_LOG: u32 = 3;
 const ID_QUIT: u32 = 4;
 const ID_BUDDY_REC: u32 = 5;
+const ID_SIGN_IN_CHATGPT: u32 = 6;
+const ID_FORGET_KEYS: u32 = 7;
 const ID_DRIVE: u32 = 10;
 const ID_GUIDE: u32 = 11;
 const ID_PUSH: u32 = 20;
@@ -36,6 +43,7 @@ const ID_HANDS_FREE: u32 = 21;
 const ID_LIVE: u32 = 22;
 const ID_APP_BASE: u32 = 100;
 const ID_PLANNER_BASE: u32 = 200;
+const ID_KEY_BASE: u32 = 250;
 const ID_HOTKEY_BASE: u32 = 300;
 
 type Outcome = (u32, Result<Running, String>);
@@ -54,6 +62,8 @@ struct App {
     icons: [HICON; 4],
     taskbar_created: u32,
     app_choices: Vec<shell::AppWindow>,
+    /// A key was saved: a running brain still has the old one.
+    key_changed: bool,
 }
 
 thread_local! {
@@ -115,8 +125,110 @@ impl App {
         cmdline::listen_consent(listen).is_none_or(|c| self.ask_consent(&c))
     }
 
+    /// The first start asks which AI the user has; an API key account needs its key.
+    fn settle_account(&mut self) -> bool {
+        if self.settings.ask_account && !self.ask_account() {
+            return false;
+        }
+        match account::of(&self.settings.planner) {
+            Account::Key(v) if !keys::available(v) => self.use_key(v),
+            _ => true,
+        }
+    }
+
+    fn ask_account(&mut self) -> bool {
+        match self.pick(account::ASK_ACCOUNT, &account::ACCOUNT_CHOICES) {
+            Some(0) => self.use_planner(Plan::Claude.planner()),
+            Some(1) => self.use_planner(Plan::ChatGpt.planner()),
+            Some(2) => {
+                let names: Vec<_> = VENDORS.iter().map(|v| v.name()).chain(["Not now"]).collect();
+                let vendor = self.pick(account::ASK_VENDOR, &names).and_then(|i| VENDORS.get(i));
+                vendor.is_some_and(|v| self.use_key(*v))
+            }
+            _ => false,
+        }
+    }
+
+    fn pick(&self, text: &str, buttons: &[&str]) -> Option<usize> {
+        let answer = panel::ask(&Panel {
+            title: "LookPa",
+            text,
+            secret: false,
+            buttons,
+        });
+        answer.map(|a| a.button)
+    }
+
+    fn use_planner(&mut self, planner: &str) -> bool {
+        self.settings.planner = planner.into();
+        self.settings.ask_account = false;
+        self.save();
+        true
+    }
+
+    /// Plan with this company's key; asks for the key when there is none yet.
+    fn use_key(&mut self, vendor: Vendor) -> bool {
+        let mut problem: Option<String> = None;
+        while !keys::available(vendor) {
+            let answer = panel::ask(&Panel {
+                title: &format!("LookPa: {} API key", vendor.name()),
+                text: &account::ask_key(vendor, problem.as_deref()),
+                secret: true,
+                buttons: &["Save key", "Cancel"],
+            });
+            let Some(a) = answer.filter(|a| a.button == 0) else {
+                return false;
+            };
+            problem = account::check_key(vendor, &a.secret)
+                .and_then(|key| keys::save(vendor, &key))
+                .err();
+            self.key_changed = problem.is_none();
+        }
+        self.use_planner(vendor.planner())
+    }
+
+    fn forget_keys(&mut self) {
+        let failed = VENDORS.iter().find_map(|v| keys::remove(*v).err());
+        let text = failed
+            .as_deref()
+            .unwrap_or("Your saved API keys were removed from this PC.");
+        shell::notify(self.hwnd, "LookPa", text, failed.is_some());
+        // The brain that is running still holds the key it was given.
+        if matches!(account::of(&self.settings.planner), Account::Key(_)) {
+            self.stop();
+        }
+    }
+
+    /// Background mode without an app has nowhere to work: ask instead of failing.
+    fn settle_mode(&mut self) -> bool {
+        if self.settings.mode != Mode::Background || self.settings.app.is_some() {
+            return true;
+        }
+        self.settings.mode = match self.pick(setup::ASK_MODE, &setup::MODE_CHOICES) {
+            Some(0) => Mode::Drive,
+            Some(1) => Mode::Guide,
+            _ => return false,
+        };
+        self.save();
+        true
+    }
+
+    /// Say now, not at the next start, when the chosen plan still needs a sign-in.
+    fn check_account(&self) {
+        let (planner, logs) = (self.settings.planner.clone(), self.logs.clone());
+        std::thread::spawn(move || {
+            if let Err(e) = launch::need_account(&planner) {
+                logs.note(&e);
+            }
+        });
+    }
+
     fn start(&mut self) {
         if !matches!(self.state, TrayState::Idle | TrayState::Error(_)) {
+            return;
+        }
+        // Closing one of these questions is not an error: nothing was started.
+        if !(self.settle_account() && self.settle_mode()) {
             return;
         }
         let drive_ok = self.settings.mode != Mode::Drive || self.ask_drive_consent();
@@ -179,11 +291,11 @@ impl App {
 
     fn watch_children(&mut self) {
         let Some(r) = self.running.as_mut() else { return };
-        if let Some(why) = r.exited(&self.logs) {
+        if let Some(event) = r.exited(&self.logs) {
             if let Some(mut r) = self.running.take() {
                 r.stop();
             }
-            self.apply(Event::ChildExited(why));
+            self.apply(event);
         }
     }
 
@@ -279,11 +391,7 @@ impl App {
             listen.item(id, label, s.listen == style, true);
         }
         m.submenu("Listening", listen);
-        let planner = Menu::new();
-        for (i, (label, spec)) in settings::PLANNERS.iter().enumerate() {
-            planner.item(ID_PLANNER_BASE + i as u32, label, s.planner == *spec, true);
-        }
-        m.submenu("Planner", planner);
+        m.submenu("AI account", account_menu(&s.planner));
         let keys = Menu::new();
         for (i, k) in settings::HOTKEYS.iter().enumerate() {
             keys.item(ID_HOTKEY_BASE + i as u32, &hotkey::describe(k), s.hotkey == *k, true);
@@ -296,7 +404,6 @@ impl App {
             true,
         );
         m.separator();
-        m.item(ID_SIGN_IN, "Sign in with Claude", false, true);
         m.item(ID_LOG, "Open log", false, true);
         m.separator();
         m.item(ID_QUIT, "Quit", false, true);
@@ -306,9 +413,11 @@ impl App {
     /// Run a menu choice. A changed setting restarts a running LookPa, so the
     /// menu's tick never shows a mode that is not the one in use.
     fn command(&mut self, id: u32) {
-        let before = self.settings.clone();
+        let (before, was_active) = (self.settings.clone(), self.state.is_active());
         self.choose(id);
-        if self.state.is_active() && before.needs_restart(&self.settings) {
+        let key_changed = std::mem::take(&mut self.key_changed);
+        // A start chosen just now may have asked and changed settings: it already uses them.
+        if was_active && self.state.is_active() && (key_changed || before.needs_restart(&self.settings)) {
             self.stop();
             self.start();
         }
@@ -325,11 +434,13 @@ impl App {
                     self.stop()
                 }
             }
-            ID_SIGN_IN => {
-                if let Err(e) = launch::sign_in() {
+            ID_SIGN_IN | ID_SIGN_IN_CHATGPT => {
+                let plan = if id == ID_SIGN_IN { Plan::Claude } else { Plan::ChatGpt };
+                if let Err(e) = launch::sign_in(plan) {
                     shell::notify(self.hwnd, "LookPa", &e, true);
                 }
             }
+            ID_FORGET_KEYS => self.forget_keys(),
             ID_LOG => {
                 let _ = std::fs::create_dir_all(&self.logs.dir);
                 let _ = std::process::Command::new("explorer.exe").arg(&self.logs.dir).spawn();
@@ -375,10 +486,17 @@ impl App {
                 self.settings.mode = Mode::Background;
                 self.save();
             }
-            n if (ID_PLANNER_BASE..ID_PLANNER_BASE + 50).contains(&n) => {
+            n if (ID_PLANNER_BASE..ID_KEY_BASE).contains(&n) => {
                 if let Some((_, spec)) = settings::PLANNERS.get((n - ID_PLANNER_BASE) as usize) {
-                    self.settings.planner = (*spec).into();
-                    self.save();
+                    self.use_planner(spec);
+                    if !self.state.is_active() {
+                        self.check_account();
+                    }
+                }
+            }
+            n if (ID_KEY_BASE..ID_KEY_BASE + 50).contains(&n) => {
+                if let Some(v) = VENDORS.get((n - ID_KEY_BASE) as usize) {
+                    self.use_key(*v);
                 }
             }
             n if (ID_HOTKEY_BASE..ID_HOTKEY_BASE + 50).contains(&n) => {
@@ -391,11 +509,45 @@ impl App {
     }
 }
 
+fn account_menu(planner: &str) -> Menu {
+    let menu = Menu::new();
+    let current = account::of(planner);
+    let plan = |i: usize| {
+        let (label, spec) = settings::PLANNERS[i];
+        menu.item(ID_PLANNER_BASE + i as u32, label, planner == spec, true);
+    };
+    let (plans, others): (Vec<_>, Vec<_>) =
+        (0..settings::PLANNERS.len()).partition(|i| account::of(settings::PLANNERS[*i].1) != Account::Other);
+    plans.into_iter().for_each(plan);
+    menu.item(ID_SIGN_IN, "Sign in to Claude...", false, true);
+    menu.item(ID_SIGN_IN_CHATGPT, "Sign in to ChatGPT...", false, true);
+    menu.separator();
+    for (i, v) in VENDORS.iter().enumerate() {
+        let saved = if keys::load(*v).is_some() {
+            "key saved"
+        } else {
+            "pay per use"
+        };
+        let label = format!("My {} API key ({saved})", v.name());
+        menu.item(ID_KEY_BASE + i as u32, &label, current == Account::Key(*v), true);
+    }
+    let any = VENDORS.iter().any(|v| keys::load(*v).is_some());
+    menu.item(ID_FORGET_KEYS, "Remove my saved API keys", false, any);
+    menu.separator();
+    others.into_iter().for_each(plan);
+    menu
+}
+
+/// A click on the icon, or LookPa opened a second time (Windows may hide the icon).
+fn wants_menu(msg: u32, lp: LPARAM) -> bool {
+    let click = (lp.0 as u32) & 0xFFFF;
+    msg == WM_POKE || (msg == WM_TRAY && (click == WM_LBUTTONUP || click == WM_RBUTTONUP))
+}
+
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
-        WM_TRAY => {
-            let click = (lp.0 as u32) & 0xFFFF;
-            if click == WM_LBUTTONUP || click == WM_RBUTTONUP {
+        WM_TRAY | WM_POKE => {
+            if wants_menu(msg, lp) {
                 // Build with the borrow released before the modal menu runs.
                 if let Some(menu) = with_app(|a| a.menu()) {
                     let id = menu.run(hwnd);
@@ -416,8 +568,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             with_app(|a| a.watch_children());
             LRESULT(0)
         }
-        WM_POKE => {
-            with_app(|a| shell::notify(a.hwnd, "LookPa", "LookPa is already running here.", false));
+        WM_START => {
+            with_app(|a| a.start());
             LRESULT(0)
         }
         WM_DESTROY => {
@@ -444,9 +596,13 @@ const CLASS: PCWSTR = w!("LookPaTrayWindow");
 
 pub fn main() -> i32 {
     if !shell::first_instance() {
-        // SAFETY: look up the other tray's window and nudge it.
+        // SAFETY: look up the other tray's window, let it come to the front (a
+        // menu that is not in front does not close on a click elsewhere) and nudge it.
         unsafe {
             if let Ok(other) = FindWindowW(CLASS, PCWSTR::null()) {
+                let mut pid = 0;
+                GetWindowThreadProcessId(other, Some(&mut pid));
+                let _ = AllowSetForegroundWindow(pid);
                 let _ = PostMessageW(Some(other), WM_POKE, WPARAM(0), LPARAM(0));
             }
         }
@@ -503,7 +659,7 @@ pub fn main() -> i32 {
     let (tx, rx) = channel();
     // SAFETY: registers a broadcast message name.
     let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
-    let app = App {
+    let mut app = App {
         hwnd,
         settings: loaded,
         settings_path,
@@ -517,6 +673,7 @@ pub fn main() -> i32 {
         icons,
         taskbar_created,
         app_choices: Vec::new(),
+        key_changed: false,
     };
     shell::tray_add(hwnd, app.icons[0], &app.state.tooltip(), WM_TRAY);
     app.register_hotkey();
@@ -524,7 +681,9 @@ pub fn main() -> i32 {
         shell::notify(hwnd, "LookPa", n, true);
     }
     let hotkey = hotkey::describe(&app.settings.hotkey);
+    let listen = app.settings.listen;
     if first_run {
+        app.settings.ask_account = true;
         app.save();
     } else if note.is_none() {
         let hint = format!("LookPa is here, next to the clock. Click the icon or press {hotkey} to start.");
@@ -533,7 +692,21 @@ pub fn main() -> i32 {
     APP.with(|a| *a.borrow_mut() = Some(app));
     if first_run {
         // On its own thread: the icon and the hotkey work while it is open.
-        std::thread::spawn(move || shell::tell("Welcome to LookPa", &setup::welcome(&hotkey)));
+        let to = hwnd.0 as isize;
+        std::thread::spawn(move || {
+            let answer = panel::ask(&Panel {
+                title: "Welcome to LookPa",
+                text: &setup::welcome(&hotkey, listen),
+                secret: false,
+                buttons: &setup::WELCOME_BUTTONS,
+            });
+            if answer.is_some_and(|a| a.button == 0) {
+                // SAFETY: posts to our own window handle.
+                unsafe {
+                    let _ = PostMessageW(Some(HWND(to as *mut _)), WM_START, WPARAM(0), LPARAM(0));
+                }
+            }
+        });
     }
     // SAFETY: standard message loop on the thread that owns the window.
     unsafe {
@@ -550,4 +723,23 @@ pub fn main() -> i32 {
         shell::tray_remove(a.hwnd);
     });
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opening_lookpa_again_shows_the_menu_like_a_click_on_the_icon() {
+        assert!(wants_menu(WM_POKE, LPARAM(0)));
+        assert!(wants_menu(WM_TRAY, LPARAM(WM_LBUTTONUP as isize)));
+        assert!(wants_menu(WM_TRAY, LPARAM(WM_RBUTTONUP as isize)));
+        assert!(!wants_menu(WM_TRAY, LPARAM(WM_MOUSEMOVE as isize)));
+    }
+
+    #[test]
+    fn menu_ids_do_not_overlap() {
+        assert!(ID_PLANNER_BASE + (settings::PLANNERS.len() as u32) < ID_KEY_BASE);
+        assert!(ID_KEY_BASE + (VENDORS.len() as u32) < ID_HOTKEY_BASE);
+    }
 }

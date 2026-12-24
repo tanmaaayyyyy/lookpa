@@ -39,7 +39,7 @@ pub fn explain(child: &str, log: &str) -> String {
         || lower.contains("please run /login")
         || lower.contains("signed out")
     {
-        return format!("{child} stopped: the planner is signed out. Use \"Sign in with Claude\" in the menu.");
+        return format!("{child} stopped: your AI account is signed out. Choose AI account in the menu, then Sign in.");
     }
     let last = tail(log, 2);
     if last.is_empty() {
@@ -68,6 +68,19 @@ pub fn parse_auth_status(output: &str) -> SignIn {
     }
 }
 
+/// `codex login status` in words. Codex signed in with an API key is not a
+/// ChatGPT plan, so the plan still needs its sign-in.
+pub fn parse_codex_status(output: &str) -> SignIn {
+    let text = output.to_ascii_lowercase();
+    if text.contains("not logged in") || (text.contains("api key") && !text.contains("chatgpt")) {
+        SignIn::SignedOut
+    } else if text.contains("chatgpt") {
+        SignIn::SignedIn
+    } else {
+        SignIn::Unknown
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -91,7 +104,15 @@ mod tests {
     #[test]
     fn a_signed_out_planner_points_at_the_menu_item() {
         let msg = explain("The brain", "Failed to authenticate. OAuth session expired");
-        assert!(msg.contains("Sign in with Claude"), "{msg}");
+        assert!(msg.contains("AI account"), "{msg}");
+    }
+
+    #[test]
+    fn codex_status_is_a_plan_only_with_a_chatgpt_sign_in() {
+        assert_eq!(parse_codex_status("Logged in using ChatGPT\n"), SignIn::SignedIn);
+        assert_eq!(parse_codex_status("Logged in using an API key - x"), SignIn::SignedOut);
+        assert_eq!(parse_codex_status("Not logged in"), SignIn::SignedOut);
+        assert_eq!(parse_codex_status("unknown command"), SignIn::Unknown);
     }
 
     #[test]

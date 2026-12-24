@@ -5,6 +5,7 @@
                             a single loud enough moment
   clean_transcript(text)    drops the non-speech tags speech-to-text writes for
                             noise ("[BLANK_AUDIO]", "(coughing)", "[gunshot]", "♪")
+                            and spells LookPa's own name right (`fix_name`)
   is_stop(text)             True when the whole utterance is a stop word
                             ("stop", "arrête", "توقف" ...): the session stops
                             the running task instead of starting a new one
@@ -40,7 +41,39 @@ def clean_transcript(text: str) -> str:
     words = _TAGS.sub(" ", text or "")
     if not any(unicodedata.category(ch)[0] in "LN" for ch in words):
         return ""
-    return " ".join(words.split())
+    return fix_name(" ".join(words.split()))
+
+
+# Speech-to-text does not know the name LookPa. No word or usual name is
+# spelled like these, so they are corrected wherever they are: "Lukpa",
+# "Lookpah", "look pa". Not inside an address, file name or longer word.
+_NOT_IN_NAME = r"(?<![\w@./\\-])"
+_NAME_ENDS = r"(?![\w@/\\-]|\.\w)"
+_NAME_HEARD = re.compile(
+    rf"{_NOT_IN_NAME}l(?:oo|ou|u|o)(?:ck|c|k)(?:[pb]p?(?:ah|a)|[ -]pah?){_NAME_ENDS}",
+    re.IGNORECASE,
+)
+# These can be a person's name or a word, so they are LookPa only where
+# LookPa is plainly meant: called at the start and told to do something, or
+# signing a greeting ("say hello from Loka"). Luka and Luca never are.
+_MAYBE = r"(?:loka|looka|lopa|loopa|lupa|lukka)"
+_ORDERS = (
+    r"open|close|type|write|click|press|go to|search|find|show|play|start|stop|send|scroll|take|make|create|"
+    r"copy|paste|delete|read|tell|draw|explain|help|can you|could you|will you|please|cancel|turn|switch|save|"
+    r"launch|reply|summari[sz]e"
+)
+_CALLED = re.compile(rf"^((?:(?:hey|ok|okay)[, ]+)?){_MAYBE}(?=[,.!]? +(?:{_ORDERS})\b)", re.IGNORECASE)
+_SIGNED = re.compile(rf"\b((?:hello|hi|hey|greetings) from ){_MAYBE}{_NAME_ENDS}", re.IGNORECASE)
+
+
+def fix_name(text: str) -> str:
+    """LookPa's own name where speech-to-text clearly misheard it. "PA" in
+    capitals ("look PA") is left alone, and so is a "Loka" said beside a
+    LookPa that was understood ("LookPa, not Loka")."""
+    fixed = _NAME_HEARD.sub(lambda m: m[0] if m[0].endswith((" PA", "-PA")) else "LookPa", text)
+    if "LookPa" in fixed:
+        return fixed
+    return _SIGNED.sub(r"\1LookPa", _CALLED.sub(r"\1LookPa", fixed))
 
 
 def _norm(text: str) -> str:

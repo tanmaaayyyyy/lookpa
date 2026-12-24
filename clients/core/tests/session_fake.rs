@@ -1131,3 +1131,41 @@ fn off_target_window_hints_stay_gated_to_exact_windows_background_post_failures(
     assert_eq!(r[0]["error"], "no_target_app");
     assert!(c.refusal_hints().next().is_none());
 }
+
+#[test]
+fn a_probe_names_one_element_in_drive_only() {
+    let send = AxElement {
+        n: None,
+        role: "button".into(),
+        title: Some("Send".into()),
+        label: None,
+        placeholder: None,
+        id: None,
+        value: None,
+        enabled: None,
+        dialog: None,
+        x: 0,
+        y: 0,
+        w: 10,
+        h: 10,
+    };
+    // Outside Drive nothing is read, whatever the brain asks.
+    let (mut c, mut brain, h) = session(Mode::DryRun, false);
+    *h.probed.borrow_mut() = Some(send.clone());
+    brain.say("ax.query", json!({"query_id": "p1", "focus": true}));
+    c.pump(T).unwrap();
+    assert_eq!(brain.expect("ax.result")["elements"], json!([]));
+    assert!(h.probes.borrow().is_empty());
+
+    let (mut c, mut brain, h) = session(Mode::Drive, false);
+    *h.probed.borrow_mut() = Some(send);
+    brain.say("ax.query", json!({"query_id": "p2", "focus": true}));
+    c.pump(T).unwrap();
+    let r = brain.expect("ax.result");
+    assert_eq!(
+        (&r["query_id"], &r["elements"][0]["title"]),
+        (&json!("p2"), &json!("Send"))
+    );
+    assert_eq!(*h.probes.borrow(), [None]);
+    assert!(h.ax_reads.borrow().is_empty(), "no whole app is read");
+}

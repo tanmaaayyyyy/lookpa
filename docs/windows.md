@@ -6,10 +6,10 @@ LookPa is a voice-driven computer-use agent: a Python brain (`lookpa serve`) pla
 
 `clients/windows/packaging/build-msi.ps1` builds an installer, `LookPa-<version>-x64.msi`. No download is published yet. It is not signed, so Windows may warn before it runs, and it needs administrator approval. It brings its own Python and speech packages.
 
-1. Open **LookPa** from the Start menu. A round icon appears next to the clock (look behind the `^` arrow).
+1. Open **LookPa** from the Start menu. A welcome window opens with a **Start LookPa** button, and a round icon appears next to the clock. To keep it visible, drag it from the `^` list onto the taskbar. If you cannot find it, open **LookPa** again: its menu opens on screen.
 2. Click the icon. Under **Mode**, pick an app window, or **Guide**.
 3. Choose **Start**. The first time, LookPa asks before it downloads its speech model (about 670 MB, from huggingface.co) and shows the progress. **Cancel** stops it and leaves nothing half done.
-4. If Claude Code is missing or signed out, LookPa says so and offers the next step. **Planner** has other choices.
+4. The first start asks which AI you have: a Claude plan, a ChatGPT plan or your own API key. If the plan's program (Claude Code or Codex) is missing or signed out, LookPa says so and offers the next step.
 
 ### Uninstall
 
@@ -30,7 +30,7 @@ $env:LOOKPA_PYTHON='C:\path\to\lookpa\.venv\Scripts\python.exe'
 Start-Process .\target\release\lookpa-tray.exe
 ```
 
-A grey icon appears. Menu: **Start/Stop**, **Mode**, **Listening**, **Planner**, **Hotkey**, **Sign in with Claude**, **Open log**, **Quit**. Start/stop also on `Ctrl+Shift+F8` (F7 and F6 are offered too). Settings live in `%LOCALAPPDATA%\LookPa\tray.json`, logs in `%LOCALAPPDATA%\LookPa\logs`. Closing the tray ends the brain and client.
+A grey icon appears. Menu: **Start/Stop**, **Mode**, **Listening**, **AI account**, **Hotkey**, **Open log**, **Quit**. Start/stop also on `Ctrl+Shift+F8` (F7 and F6 are offered too). Settings live in `%LOCALAPPDATA%\LookPa\tray.json`, logs in `%LOCALAPPDATA%\LookPa\logs`. Closing the tray ends the brain and client.
 
 ## Modes
 
@@ -62,15 +62,16 @@ A grey icon appears. Menu: **Start/Stop**, **Mode**, **Listening**, **Planner**,
 | `Ctrl+Shift+F8` | Start/stop the tray session. |
 | `Ctrl+Shift+F9` | Mute/unmute the mic (hands-free and Live). |
 
-Silence is always **no**. Spoken "yes" never approves anything. Sends, deletes, quit and close ask first.
+Silence is always **no**. Spoken "yes" never approves anything. Sends, deletes, payments, quit and close ask first. In Drive, LookPa checks the button or box it is about to use, so opening apps, clicking into fields and drafting text do not ask. If it cannot tell what the target is, it may still ask.
 
 ## Planners
 
-Set under Tray > Planner. New settings default to `claude-cli:sonnet`; an existing `tray.json` keeps its choice.
+Set under Tray > AI account. New settings default to `claude-cli:sonnet`; an existing `tray.json` keeps its choice.
 
 - `claude-cli:sonnet` / `haiku`: your own Claude plan through the official `claude` program, no key. Uses your plan's usage limits. See [claude-plan.md](claude-plan.md).
 - `chatgpt`: your ChatGPT plan (subject to its limits).
-- Gemini, OpenAI, OpenRouter and others with your own API key via `lookpa serve --provider`.
+- **My OpenAI / Anthropic / Google Gemini / OpenRouter API key**: paste the key once. It is kept in Windows Credential Manager for your Windows account, never in `tray.json` or a log, and given only to the brain. The company bills every request to that key. **Remove my saved API keys** deletes them. In our small benchmark the Gemini model passed 8 of 12 safety checks; the OpenAI and Claude Haiku models passed all 12.
+- Other companies: `lookpa serve --provider`.
 - `fake`: tests only.
 
 ## What is sent where

@@ -54,6 +54,7 @@ GUIDE_HISTORY = 6  # earlier question/answer pairs a Guide follow-up sees
 # app-server). HTTP providers already reuse one pooled connection.
 WARM_VENDORS = {"chatgpt", "codex", "claude-cli", "claude-code"}
 TASK_HISTORY = 6  # earlier requests and how they ended, for follow-ups ("that game", "under that")
+STOPPED_OUTCOME = "stopped by the user before it was finished"
 HISTORY_TTL_S = 30 * 60  # an earlier task is context for half an hour
 MAX_MEMORY_CHARS = 2000
 
@@ -1635,6 +1636,17 @@ class Session:
             self.frame_guard.learn(self.ax_frame, self.ax_windows)
         return [e for e in reply.get("elements", []) if isinstance(e, dict)]
 
+    async def ax_probe(self, at):
+        """The one element under `at` (frame px), or with keyboard focus when
+        None, from a client with the `ax.probe` capability. Untrusted app
+        text, for the safety gate only. None: the client could not name it."""
+        key = "probe_" + uuid.uuid4().hex
+        where = {"focus": True} if at is None else {"at": at}
+        reply = await self.request(key, "ax.query", 1.5, query_id=key, **where)
+        elements = reply.get("elements") if reply else None
+        el = elements[0] if isinstance(elements, list) and elements else None
+        return el if isinstance(el, dict) else None
+
     async def refresh_guard(self):
         """Fetch window rects for the client's newest frame size; the guard
         keeps dropping frames until they arrive."""
@@ -1764,6 +1776,10 @@ class Session:
                 waits.append(asyncio.wait(tools, timeout=LIVE_TOOL_STOP_WAIT_S))
             await asyncio.gather(*waits)
             if self.current:
+                # The user's own mouse or keys stop a task too: "I told you to
+                # write a mail" must still find the request that was cut short.
+                if self.mode != "guide" and (t := self.tasks.get(self.current)):
+                    self.remember(t, STOPPED_OUTCOME)
                 self.stopped.add(self.current)
                 self.tasks.done(self.current)
                 self.current = None

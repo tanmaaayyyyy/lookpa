@@ -41,12 +41,12 @@ pub fn trouble(code: &str, message: &str) -> Trouble {
     let m = message.to_ascii_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| m.contains(w));
     if has(&["signed out", "sign in", "not signed", "log in"]) {
-        ("Claude is signed out", "Sign in from the tray")
+        ("You are signed out", "Sign in from the tray")
     } else if has(&["usage limit", "rate limit", "quota"]) {
         ("Usage limit reached", "Try again later")
     } else {
         match code {
-            "missing_key" => ("No API key set", "Add one, then restart"),
+            "missing_key" => ("No API key set", "Click the LookPa icon"),
             "timeout" => ("That took too long", "Ask again"),
             "instant" => ("That command failed", "Ask again"),
             "insert" => ("Couldn't type it in", "Click the box, try again"),
@@ -602,7 +602,7 @@ mod tests {
         let mut m = Mood::default();
         assert_eq!(m.bubble(0.0), None);
         m.note("brain: C:\\secret claude is signed out (task)", 0.0);
-        assert_eq!(m.bubble(1.0), Some(("Claude is signed out", "Sign in from the tray")));
+        assert_eq!(m.bubble(1.0), Some(("You are signed out", "Sign in from the tray")));
         assert_eq!(m.bubble(PROBLEM_FOR + 0.1), None);
         m.note("brain: no key (missing_key)", 10.0);
         assert_eq!(m.bubble(10.1).map(|t| t.0), Some("No API key set"));

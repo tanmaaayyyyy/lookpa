@@ -75,14 +75,28 @@ impl Capture for FakeCapture {
     }
 }
 
+/// Where a probe looked: a point, or None for the focused element.
+pub type ProbePoint = Option<(f64, f64)>;
+
 #[derive(Default)]
 pub struct FakeAccessibility {
     pub tree: Rc<RefCell<Vec<AxNode>>>,
     pub acted: Rc<RefCell<Vec<(String, AxAction)>>>,
     pub reads: Rc<RefCell<Vec<TargetBinding>>>,
+    /// The element `probe` names; None: this fake cannot probe.
+    pub probed: Rc<RefCell<Option<AxElement>>>,
+    /// Where each probe looked (None: keyboard focus).
+    pub probes: Rc<RefCell<Vec<ProbePoint>>>,
 }
 
 impl Accessibility for FakeAccessibility {
+    fn can_probe(&self) -> bool {
+        self.probed.borrow().is_some()
+    }
+    fn probe(&mut self, at: Option<(f64, f64)>) -> Option<AxElement> {
+        self.probes.borrow_mut().push(at);
+        self.probed.borrow().clone()
+    }
     fn tree(&mut self, target: TargetBinding, _region: [f64; 4], _frame: [u32; 2]) -> Result<Vec<AxNode>, String> {
         self.reads.borrow_mut().push(target);
         Ok(self.tree.borrow().clone())
@@ -185,6 +199,8 @@ pub struct FakeHandles {
     pub tree: Rc<RefCell<Vec<AxNode>>>,
     pub acted: Rc<RefCell<Vec<(String, AxAction)>>>,
     pub ax_reads: Rc<RefCell<Vec<TargetBinding>>>,
+    pub probed: Rc<RefCell<Option<AxElement>>>,
+    pub probes: Rc<RefCell<Vec<ProbePoint>>>,
     pub posted: Rc<RefCell<Vec<(Mode, PlannedEvent)>>>,
     pub held: Rc<RefCell<Held>>,
     pub released: Rc<RefCell<Vec<Vec<String>>>>,
@@ -214,6 +230,8 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
         tree: ax.tree.clone(),
         acted: ax.acted.clone(),
         ax_reads: ax.reads.clone(),
+        probed: ax.probed.clone(),
+        probes: ax.probes.clone(),
         posted: input.posted.clone(),
         held: input.held.clone(),
         released: input.released.clone(),

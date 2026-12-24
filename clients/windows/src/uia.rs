@@ -183,6 +183,53 @@ pub fn to_ax(e: &UiaElement, start_time: &dyn Fn(u32) -> Option<u64>) -> AxNode 
     }
 }
 
+/// Programs whose text box is Windows Search: Return there only searches or
+/// opens the best match.
+const SEARCH_HOSTS: [&str; 2] = ["searchhost.exe", "startmenuexperiencehost.exe"];
+/// How far up from the leaf a control is looked for (an icon in a button).
+const CONTROL_LEVELS: usize = 5;
+
+/// What a Drive line lands on, for the brain's safety gate: `chain` is the
+/// element under the pointer (or with keyboard focus) and its parents, leaf
+/// first. The nearest control names it, and the leaf's own name is kept, so
+/// an icon in a "Send" button and a "Send" label in an unnamed button both
+/// read as Send. None for a password field or anything under one.
+/// `editable`: the leaf document takes text. `exe`: the program's path.
+pub fn landing(chain: &[UiaElement], editable: bool, exe: &str, dialog: Option<String>) -> Option<AxElement> {
+    let leaf = chain.first()?;
+    if chain.iter().any(|e| e.is_password) {
+        return None;
+    }
+    let is_control =
+        |e: &&UiaElement| !matches!(role(e.control_type), "group" | "window" | "document" | "text" | "image");
+    let found = chain.iter().take(CONTROL_LEVELS).find(is_control).unwrap_or(leaf);
+    let exe = exe.rsplit(['\\', '/']).next().unwrap_or("").to_ascii_lowercase();
+    let role = match role(found.control_type) {
+        "field" if SEARCH_HOSTS.contains(&exe.as_str()) => "AXSearchField",
+        "document" if !editable => "group", // a page to read, not a text box
+        r => r,
+    };
+    let more: Vec<&str> = [found.help_text.trim(), leaf.name.trim()]
+        .into_iter()
+        .filter(|t| !t.is_empty() && *t != found.name.trim())
+        .collect();
+    Some(AxElement {
+        n: None,
+        role: role.into(),
+        title: non_empty(&found.name),
+        label: non_empty(&more.join("; ")),
+        placeholder: None,
+        id: non_empty(&found.automation_id),
+        value: None, // the gate needs no text of the user's
+        enabled: None,
+        dialog: dialog.filter(|d| !d.is_empty()),
+        x: found.rect[0],
+        y: found.rect[1],
+        w: found.rect[2],
+        h: found.rect[3],
+    })
+}
+
 /// A BoundingRectangle (`[left, top, width, height]` in screen pixels) to
 /// pixels of the frame that shows `region` (global points; on Windows the
 /// client is per-monitor DPI aware, so points are physical pixels) at `frame`.
@@ -313,6 +360,35 @@ pub fn plan_act(e: &UiaElement, action: &AxAction, current: Option<&str>, backgr
 mod tests {
     use super::*;
     use lookpa_client_core::privacy::element_table;
+
+    #[test]
+    fn a_landing_names_the_control_and_keeps_the_leafs_name() {
+        let e = |control_type: i32, name: &str| UiaElement {
+            control_type,
+            name: name.into(),
+            ..Default::default()
+        };
+        let land = |c: &[UiaElement]| landing(c, false, r"C:\x\chrome.exe", None);
+        // An icon in a named button, and a label in an unnamed one.
+        let el = land(&[e(control::IMAGE, ""), e(control::BUTTON, "Send")]).unwrap();
+        assert_eq!((el.role.as_str(), el.title.as_deref()), ("button", Some("Send")));
+        let el = land(&[e(control::TEXT, "Send"), e(control::BUTTON, "")]).unwrap();
+        assert_eq!((el.role.as_str(), el.label.as_deref()), ("button", Some("Send")));
+        // A page is no text box; an editable document is.
+        let page = [e(control::DOCUMENT, "Inbox")];
+        assert_eq!(land(&page).unwrap().role, "group");
+        assert_eq!(landing(&page, true, "", None).unwrap().role, "document");
+        // Windows Search, by its program.
+        let edit = [e(control::EDIT, "Search box")];
+        let role = |exe: &str| landing(&edit, false, exe, None).unwrap().role;
+        assert_eq!(role(r"C:\Windows\SearchHost.exe"), "AXSearchField");
+        assert_eq!(role(r"C:\x\chat.exe"), "field");
+        // Never a password field, nor anything under one.
+        let mut secret = e(control::EDIT, "Password");
+        secret.is_password = true;
+        assert_eq!(land(&[e(control::TEXT, "x"), secret]), None);
+        assert_eq!(land(&[]), None);
+    }
 
     #[test]
     fn a_document_is_not_a_text_field() {

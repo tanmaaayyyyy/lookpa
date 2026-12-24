@@ -14,20 +14,21 @@
 //! password field.
 
 use lookpa_client_core::backend::{Accessibility, AxAction};
-use lookpa_client_core::privacy::{AxNode, TargetBinding};
+use lookpa_client_core::privacy::{AxNode, TargetBinding, dialog_text};
 use lookpa_client_core::protocol::AxElement;
+use windows::Win32::Foundation::POINT;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, IUIAutomationCacheRequest, IUIAutomationElement, IUIAutomationExpandCollapsePattern,
-    IUIAutomationInvokePattern, IUIAutomationLegacyIAccessiblePattern, IUIAutomationSelectionItemPattern,
-    IUIAutomationTogglePattern, IUIAutomationValuePattern, TreeScope_Subtree, UIA_AutomationIdPropertyId,
-    UIA_BoundingRectanglePropertyId, UIA_ClassNamePropertyId, UIA_ControlTypePropertyId, UIA_ExpandCollapsePatternId,
-    UIA_HelpTextPropertyId, UIA_InvokePatternId, UIA_IsDialogPropertyId, UIA_IsEnabledPropertyId,
-    UIA_IsPasswordPropertyId, UIA_LegacyIAccessiblePatternId, UIA_NamePropertyId, UIA_PROPERTY_ID,
-    UIA_ProcessIdPropertyId, UIA_SelectionItemPatternId, UIA_TogglePatternId, UIA_ValuePatternId,
-    UIA_WindowIsModalPropertyId,
+    CUIAutomation, CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest, IUIAutomationElement,
+    IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern, IUIAutomationLegacyIAccessiblePattern,
+    IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern, IUIAutomationValuePattern, TreeScope_Element,
+    TreeScope_Subtree, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId, UIA_ClassNamePropertyId,
+    UIA_ControlTypePropertyId, UIA_ExpandCollapsePatternId, UIA_HelpTextPropertyId, UIA_InvokePatternId,
+    UIA_IsDialogPropertyId, UIA_IsEnabledPropertyId, UIA_IsPasswordPropertyId, UIA_LegacyIAccessiblePatternId,
+    UIA_NamePropertyId, UIA_PROPERTY_ID, UIA_ProcessIdPropertyId, UIA_SelectionItemPatternId, UIA_TogglePatternId,
+    UIA_ValuePatternId, UIA_WindowIsModalPropertyId,
 };
-use windows::core::BSTR;
+use windows::core::{BSTR, Interface};
 
 use super::probe;
 use crate::uia::{self, Patterns, UiaAct, UiaElement, property};
@@ -74,6 +75,70 @@ pub struct WinAx {
     /// Live elements of the last read, indexed by `UiaElement::handle`.
     store: Vec<IUIAutomationElement>,
     last: Vec<UiaElement>,
+    /// One element at a time, with short timeouts: `probe` asks whatever app
+    /// is in front, and a hung one must not hold up Esc.
+    single: Option<Single>,
+}
+
+/// A second UI Automation client for `probe`.
+struct Single {
+    uia: IUIAutomation,
+    cache: IUIAutomationCacheRequest,
+}
+
+/// Longest wait for one answer of the app `probe` asks.
+const PROBE_TIMEOUT_MS: u32 = 700;
+/// Parents read above the element, to find its control and its dialog.
+const PROBE_LEVELS: usize = 14;
+
+impl Single {
+    fn new() -> windows::core::Result<Single> {
+        // SAFETY: COM is initialized (MTA) by win::init.
+        unsafe {
+            let uia: IUIAutomation2 = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)?;
+            uia.SetConnectionTimeout(PROBE_TIMEOUT_MS)?;
+            uia.SetTransactionTimeout(PROBE_TIMEOUT_MS)?;
+            uia.SetAutoSetFocus(false)?;
+            let uia: IUIAutomation = uia.cast()?;
+            let cache = uia.CreateCacheRequest()?;
+            for id in property::CACHED {
+                cache.AddProperty(UIA_PROPERTY_ID(id))?;
+            }
+            for id in property::DIALOG {
+                let _ = cache.AddProperty(UIA_PROPERTY_ID(id));
+            }
+            cache.SetTreeScope(TreeScope_Element)?;
+            Ok(Single { uia, cache })
+        }
+    }
+
+    /// The element and its parents, leaf first; empty when there is none.
+    fn chain(&self, at: Option<(f64, f64)>) -> Vec<IUIAutomationElement> {
+        // SAFETY: calls on this thread's UIA client.
+        unsafe {
+            let leaf = match at {
+                Some((x, y)) => {
+                    let point = POINT {
+                        x: x.round() as i32,
+                        y: y.round() as i32,
+                    };
+                    self.uia.ElementFromPointBuildCache(point, &self.cache)
+                }
+                None => self.uia.GetFocusedElementBuildCache(&self.cache),
+            };
+            let mut chain: Vec<IUIAutomationElement> = leaf.into_iter().collect();
+            let Ok(walker) = self.uia.ControlViewWalker() else {
+                return chain;
+            };
+            while let Some(e) = chain.last()
+                && chain.len() < PROBE_LEVELS
+                && let Ok(parent) = walker.GetParentElementBuildCache(e, &self.cache)
+            {
+                chain.push(parent);
+            }
+            chain
+        }
+    }
 }
 
 impl WinAx {
@@ -100,6 +165,7 @@ impl WinAx {
                 cache,
                 store: Vec::new(),
                 last: Vec::new(),
+                single: Single::new().ok(),
             })
         }
     }
@@ -158,6 +224,18 @@ impl WinAx {
         }
     }
 
+    /// Title and text of the dialog `e`, read like an element table's.
+    fn dialog_of(&mut self, e: &IUIAutomationElement) -> Option<String> {
+        // SAFETY: a cached read on a live element.
+        let full = unsafe { e.BuildUpdatedCache(&self.cache) }.ok()?;
+        let kept = self.store.len();
+        let read = self.read(&full, false, 0);
+        self.store.truncate(kept);
+        let start = probe::memo_start_time();
+        let node = uia::to_ax(&read.ok()?, &start);
+        Some(dialog_text(&node, node.owner?))
+    }
+
     fn patterns(e: &IUIAutomationElement) -> Patterns {
         // SAFETY: pattern queries on a live element; failures mean "not supported".
         unsafe {
@@ -194,7 +272,56 @@ fn map_rects(e: &mut UiaElement, region: [f64; 4], frame: [u32; 2]) {
     }
 }
 
+/// The one element without its children (`chain` caches no subtree).
+fn shallow(e: &IUIAutomationElement) -> UiaElement {
+    // SAFETY: cached reads on an element from this thread's UIA client.
+    unsafe {
+        let r = e.CachedBoundingRectangle().unwrap_or_default();
+        UiaElement {
+            control_type: e.CachedControlType().map(|c| c.0).unwrap_or(0),
+            name: e.CachedName().map(|s| s.to_string()).unwrap_or_default(),
+            automation_id: e.CachedAutomationId().map(|s| s.to_string()).unwrap_or_default(),
+            help_text: e.CachedHelpText().map(|s| s.to_string()).unwrap_or_default(),
+            is_password: e.CachedIsPassword().map(|b| b.as_bool()).unwrap_or(true), // unknown: treat as secret
+            process_id: e.CachedProcessId().unwrap_or(0) as u32,
+            class_name: e.CachedClassName().map(|s| s.to_string()).unwrap_or_default(),
+            is_dialog: cached_bool(e, property::IS_DIALOG),
+            is_modal: cached_bool(e, property::WINDOW_IS_MODAL),
+            rect: [r.left, r.top, r.right - r.left, r.bottom - r.top].map(i64::from),
+            ..Default::default()
+        }
+    }
+}
+
+/// Does this document take text? Unknown reads as no.
+fn is_editable(e: &IUIAutomationElement) -> bool {
+    // SAFETY: a pattern query on a live element.
+    unsafe { e.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) }
+        .and_then(|p| unsafe { p.CurrentIsReadOnly() })
+        .is_ok_and(|read_only| !read_only.as_bool())
+}
+
 impl Accessibility for WinAx {
+    fn can_probe(&self) -> bool {
+        self.single.is_some()
+    }
+
+    fn probe(&mut self, at: Option<(f64, f64)>) -> Option<AxElement> {
+        let live = self.single.as_ref()?.chain(at);
+        let chain: Vec<UiaElement> = live.iter().map(shallow).collect();
+        let pid = chain.first()?.process_id;
+        if pid == std::process::id() {
+            return None; // LookPa's own window is no target
+        }
+        let editable = chain[0].control_type == uia::control::DOCUMENT && is_editable(&live[0]);
+        let dialog = chain
+            .iter()
+            .position(uia::is_dialog)
+            .and_then(|i| self.dialog_of(&live[i]));
+        let exe = probe::image_path(pid).unwrap_or_default();
+        uia::landing(&chain, editable, &exe, dialog)
+    }
+
     fn tree(&mut self, target: TargetBinding, region: [f64; 4], frame: [u32; 2]) -> Result<Vec<AxNode>, String> {
         self.store.clear();
         self.last.clear();
@@ -287,5 +414,30 @@ impl Accessibility for WinAx {
         }
         .map_err(err("act"))?;
         Ok(act.via())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Reads only, on whatever is on screen: cargo test -p lookpa-windows --lib -- --ignored --nocapture names_what
+    #[test]
+    #[ignore = "reads the real screen"]
+    fn a_probe_names_what_is_on_the_real_screen() {
+        super::super::init().unwrap();
+        let mut ax = WinAx::new(false).unwrap();
+        let mut named = 0;
+        for x in (20..1500).step_by(120) {
+            for y in [15, 300, 1000] {
+                let began = std::time::Instant::now();
+                let e = ax.probe(Some((x as f64, y as f64)));
+                assert!(began.elapsed().as_secs_f64() < 2.0, "a probe never holds the task up");
+                named += usize::from(e.is_some());
+            }
+        }
+        println!("{named} of 39 points named");
+        assert!(named > 0);
+        ax.probe(None);
     }
 }

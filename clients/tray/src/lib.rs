@@ -5,6 +5,7 @@
 //! The pure parts (settings, command lines, state changes, hotkey parsing, log
 //! reading) build and test everywhere; the Win32 shell is Windows only.
 
+pub mod account;
 pub mod cmdline;
 pub mod hotkey;
 pub mod logs;
@@ -15,12 +16,16 @@ pub mod state;
 #[cfg(windows)]
 pub mod app;
 #[cfg(windows)]
-mod claude;
+mod keys;
 #[cfg(windows)]
 pub mod launch;
+#[cfg(windows)]
+mod panel;
 #[cfg(windows)]
 mod progress;
 #[cfg(windows)]
 pub mod shell;
+#[cfg(windows)]
+mod signin;
 #[cfg(windows)]
 mod speech;

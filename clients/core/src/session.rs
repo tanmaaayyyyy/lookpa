@@ -268,6 +268,26 @@ impl<T: Transport> Client<T> {
         self.send(ev::CLIENT_STATE, &state)
     }
 
+    /// Naming what a line lands on reads any app, so only Drive with the full
+    /// screen shared does it; Private mode never reads outside its target.
+    fn probes(&self) -> bool {
+        self.cfg.mode == Mode::Drive
+            && matches!(self.cfg.scope, CaptureScope::FullScreen { .. })
+            && self.b.ax.can_probe()
+    }
+
+    /// The element under a point of the newest frame, or with keyboard focus.
+    fn probe(&mut self, at: Option<[i64; 2]>) -> Option<AxElement> {
+        if !self.probes() {
+            return None;
+        }
+        let point = match at {
+            Some([x, y]) => Some(self.frames.back()?.1.to_global(x, y).ok()?),
+            None => None,
+        };
+        self.b.ax.probe(point)
+    }
+
     fn binding(&self) -> Option<TargetBinding> {
         self.cfg.scope.binding()
     }
@@ -296,6 +316,9 @@ impl<T: Transport> Client<T> {
         let mut capabilities = vec![CAPABILITIES[0].to_string()];
         if target_app.is_some() {
             capabilities.push(CAPABILITIES[1].to_string()); // element tables need a bound target
+        }
+        if self.probes() {
+            capabilities.push(CAP_PROBE.to_string());
         }
         if self.overlay.is_some() {
             capabilities.push(CAP_DRAW.to_string()); // only when the overlay really started
@@ -673,6 +696,18 @@ impl<T: Transport> Client<T> {
                     &ConfirmReply {
                         confirm_id: r.confirm_id.clone(),
                         approved,
+                    },
+                )?;
+            }
+            BrainEvent::AxQuery(q) if q.focus || q.at.is_some() => {
+                let element = self.probe(q.at);
+                self.send(
+                    ev::AX_RESULT,
+                    &AxResult {
+                        query_id: q.query_id.clone(),
+                        app: None,
+                        elements: element.into_iter().collect(),
+                        frame: None,
                     },
                 )?;
             }

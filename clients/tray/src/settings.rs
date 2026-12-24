@@ -9,11 +9,11 @@ pub const DEFAULT_HOTKEY: &str = "ctrl+shift+f8";
 
 /// Planner choices offered in the menu: (menu label, `--provider` spec, empty = the brain's own config).
 pub const PLANNERS: [(&str, &str); 5] = [
-    ("Default (from your config)", ""),
-    ("Claude plan: sonnet", "claude-cli:sonnet"),
-    ("Claude plan: haiku", "claude-cli:haiku"),
+    ("Claude plan (Sonnet)", DEFAULT_PLANNER),
+    ("Claude plan (Haiku)", "claude-cli:haiku"),
     ("ChatGPT plan", "chatgpt"),
-    ("Fake (test, no model)", "fake"),
+    ("From my config file", ""),
+    ("Test mode (no AI)", "fake"),
 ];
 
 /// Hotkeys offered in the menu. None uses Ctrl+Alt (that is AltGr on many
@@ -58,6 +58,8 @@ pub struct Settings {
     pub port: u16,
     /// Let screen recorders see Buddy, for filming. Off unless ticked.
     pub buddy_in_recordings: bool,
+    /// Ask which AI account the user has at the next start. Set on the first run.
+    pub ask_account: bool,
 }
 
 impl Default for Settings {
@@ -71,6 +73,7 @@ impl Default for Settings {
             hotkey: DEFAULT_HOTKEY.into(),
             port: DEFAULT_PORT,
             buddy_in_recordings: false,
+            ask_account: false,
         }
     }
 }
@@ -215,6 +218,7 @@ mod tests {
             hotkey: "ctrl+shift+f7".into(),
             port: 8801,
             buddy_in_recordings: true,
+            ask_account: true,
         };
         save(&path, &s).unwrap();
         assert_eq!(load(&path), (s, None));
@@ -242,6 +246,7 @@ mod tests {
         assert_eq!(s.listen, Listen::PushToTalk, "no open microphone unless chosen");
         assert_eq!(s.hotkey, DEFAULT_HOTKEY);
         assert!(!s.buddy_in_recordings, "off unless chosen");
+        assert!(!s.ask_account, "an existing choice of account is kept");
     }
 
     #[test]

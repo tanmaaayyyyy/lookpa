@@ -106,12 +106,6 @@ pub fn client_args(
     Ok(args)
 }
 
-/// Does this planner spec use the user's Claude plan (so sign-in matters)?
-pub fn uses_claude_plan(planner: &str) -> bool {
-    let vendor = planner.split(':').next().unwrap_or("");
-    matches!(vendor, "claude-cli" | "claude-code")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -237,11 +231,5 @@ mod tests {
         };
         assert_eq!(stt(Listen::HandsFree), "parakeet:v3");
         assert_eq!(stt(Listen::Live), "fake:");
-    }
-
-    #[test]
-    fn only_the_claude_plan_providers_need_a_sign_in() {
-        assert!(uses_claude_plan("claude-cli:sonnet") && uses_claude_plan("claude-code:haiku"));
-        assert!(!uses_claude_plan("chatgpt") && !uses_claude_plan("") && !uses_claude_plan("fake"));
     }
 }

@@ -4,11 +4,12 @@
 //! The children get no console input (stdin is NUL): every question the voice
 //! client asks goes to its badge and a physical key, and silence is "no".
 
-use crate::claude;
+use crate::account::{self, Account, Plan};
 use crate::cmdline::{self, CmdError};
 use crate::logs::{self, BRAIN_READY, CLIENT_READY, SignIn};
 use crate::settings::{Listen, Mode, Settings};
-use crate::{setup, shell, speech};
+use crate::state::{self, Event};
+use crate::{keys, setup, shell, signin, speech};
 use lookpa_client_core::owner;
 use std::fs::File;
 use std::os::windows::process::CommandExt;
@@ -62,14 +63,14 @@ pub struct Running {
 }
 
 impl Running {
-    /// Some(why) when a child has stopped by itself.
-    pub fn exited(&mut self, logs: &Logs) -> Option<String> {
-        for (name, child, log) in [
-            ("The brain", &mut self.brain, &logs.brain),
-            ("The voice client", &mut self.client, &logs.client),
+    /// Some when a child has stopped by itself: on purpose, or not.
+    pub fn exited(&mut self, logs: &Logs) -> Option<Event> {
+        for (name, is_client, child, log) in [
+            ("The brain", false, &mut self.brain, &logs.brain),
+            ("The voice client", true, &mut self.client, &logs.client),
         ] {
-            if let Ok(Some(_)) = child.try_wait() {
-                return Some(logs::explain(name, &read(log)));
+            if let Ok(Some(status)) = child.try_wait() {
+                return Some(state::ended(name, is_client, status.code(), &read(log)));
             }
         }
         None
@@ -245,34 +246,43 @@ fn wait_ready(
     }
 }
 
-/// Claude Code must be here and signed in: if not, say so in a dialog that
-/// offers the next step. Err is the short reason the start stops.
-fn need_claude() -> Result<(), String> {
-    let Some(program) = claude::find() else {
-        offer_claude_install();
-        return Err(setup::NO_CLAUDE.into());
+/// A plan's program must be here and signed in: if not, say so in a dialog
+/// that offers the next step. Err is the short reason the start stops.
+pub fn need_account(planner: &str) -> Result<(), String> {
+    let Account::Plan(plan) = account::of(planner) else {
+        return Ok(());
     };
-    if claude::sign_in_state(&program) != SignIn::SignedOut {
+    let Some(program) = signin::find(plan) else {
+        offer_install(plan);
+        return Err(setup::no_program(plan));
+    };
+    if signin::state(plan, &program) != SignIn::SignedOut {
         return Ok(());
     }
-    if shell::ask("LookPa: sign in with Claude", setup::ASK_SIGN_IN) {
-        claude::open_sign_in_console(&program)?;
+    if shell::ask(
+        &format!("LookPa: sign in to {}", plan.name()),
+        &setup::ask_sign_in(plan),
+    ) {
+        signin::open_console(plan, &program)?;
     }
-    Err(setup::SIGNED_OUT.into())
+    Err(setup::signed_out(plan))
 }
 
-fn offer_claude_install() {
-    if shell::ask("LookPa: Claude Code is missing", setup::ASK_INSTALL_CLAUDE) {
-        let _ = Command::new("explorer.exe").arg(setup::CLAUDE_SETUP_URL).spawn();
+fn offer_install(plan: Plan) {
+    if shell::ask(
+        &format!("LookPa: {} is missing", plan.program()),
+        &setup::ask_install(plan),
+    ) {
+        let _ = Command::new("explorer.exe").arg(plan.setup_url()).spawn();
     }
 }
 
-/// The menu's "Sign in with Claude".
-pub fn sign_in() -> Result<(), String> {
-    match claude::find() {
-        Some(program) => claude::open_sign_in_console(&program),
+/// The menu's "Sign in to ...".
+pub fn sign_in(plan: Plan) -> Result<(), String> {
+    match signin::find(plan) {
+        Some(program) => signin::open_console(plan, &program),
         None => {
-            offer_claude_install();
+            offer_install(plan);
             Ok(())
         }
     }
@@ -294,9 +304,7 @@ pub fn start(plan: &StartPlan, logs: &Logs, cancel: &AtomicBool) -> Result<Runni
     let client_args =
         cmdline::client_args(s, plan.drive_consent, plan.listen_consent).map_err(|e: CmdError| e.to_string())?;
     let client_exe = resolve_client()?;
-    if cmdline::uses_claude_plan(&s.planner) {
-        need_claude()?;
-    }
+    need_account(&s.planner)?;
     // Live brings its own ears.
     if s.listen != Listen::Live {
         speech::ensure_model(logs, cancel)?;
@@ -315,7 +323,14 @@ pub fn start(plan: &StartPlan, logs: &Logs, cancel: &AtomicBool) -> Result<Runni
     // The brain allows Drive only to the app that started it: both get a fresh
     // token, which the client proves it holds (clients/core/src/owner.rs).
     let token = owner::random_hex()?;
-    let brain_env = [(owner::TOKEN_ENV, Some(token.as_str()))];
+    let key = match account::of(&s.planner) {
+        Account::Key(v) => keys::load(v).map(|k| (v.env(), k)),
+        _ => None,
+    };
+    let brain_env: Vec<_> = [(owner::TOKEN_ENV, Some(token.as_str()))]
+        .into_iter()
+        .chain(key.as_ref().map(|(name, k)| (*name, Some(k.as_str()))))
+        .collect();
     let mut brain = spawn_hidden(&resolve_python(), &cmdline::brain_args(s), &brain_env, &logs.brain)?;
     if let Err(e) = wait_ready(
         &mut brain,

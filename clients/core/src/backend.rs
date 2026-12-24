@@ -48,6 +48,16 @@ pub trait Accessibility {
     /// Act on an element without the pointer (invoke, focus, set value).
     /// Returns the `observed.via` value: ax-press, ax-focus, ax-insert, ax-value.
     fn act(&mut self, target: TargetBinding, element: &AxElement, action: &AxAction) -> Result<&'static str, String>;
+    /// Can `probe` name what a Drive line lands on?
+    fn can_probe(&self) -> bool {
+        false
+    }
+    /// The one control under a screen point, or with keyboard focus when
+    /// None, in whatever app is there: for the brain's safety gate in Drive
+    /// mode. None: unknown, or a password field.
+    fn probe(&mut self, _at: Option<(f64, f64)>) -> Option<AxElement> {
+        None
+    }
 }
 
 pub trait Input {

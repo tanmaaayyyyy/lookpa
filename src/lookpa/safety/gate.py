@@ -2325,7 +2325,11 @@ class SafetyGate:
 
     async def finalize(self, cmd: Command, v: Verdict) -> Verdict:
         """Ask the user for confirmation in command order."""
-        v = self.ordered_verdict(cmd, v)
+        return await self.conclude(cmd, self.ordered_verdict(cmd, v))
+
+    async def conclude(self, cmd: Command, v: Verdict) -> Verdict:
+        """The end of `finalize`, on a verdict that is final but for the
+        user's answer."""
         if v.action == "confirm" and self.live:
             ok = False
             if self.confirm is not None:

@@ -264,6 +264,33 @@ def test_a_follow_up_task_sees_what_was_asked_and_done_before(monkeypatch):
     assert len(earlier) == 1 and earlier[0] in hints["private"]
 
 
+def test_a_request_cut_short_by_the_user_is_remembered(monkeypatch):
+    """Touching the mouse stops the task. "I told you to write a mail" then got
+    "I don't know which mail you mean"."""
+    as_brain_host(monkeypatch, "macos")
+    planner(monkeypatch, [["wait 3000"]], [])
+
+    async def run():
+        async with client("background", platform="macos") as (ws, s):
+            s.cfg.provider = "openrouter:test/planner"
+            await send(ws, "memory.set", text="x")
+            await send(ws, "input.text.append", text="write a mail for my leave")
+            await until(ws, "computer.commands")
+            await s.stop()
+            assert s.history == [("write a mail for my leave", "stopped by the user before it was finished", True)]
+            await send(ws, "memory.set", text="")
+            await until_forgotten(s)
+
+    async def until_forgotten(s):
+        for _ in range(100):
+            if not s._history:
+                return
+            await asyncio.sleep(0.01)
+        raise AssertionError("Memory off forgets it")
+
+    asyncio.run(run())
+
+
 def test_earlier_tasks_are_kept_only_while_memory_is_on(monkeypatch):
     as_brain_host(monkeypatch, "macos")
     seen = []

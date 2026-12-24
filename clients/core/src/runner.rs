@@ -358,6 +358,7 @@ pub fn run_voice_with_output(
 ) -> Result<(), String> {
     let mut c = open_session(client_name, a, backends, hooks, &mut output)?;
     let outcome = voice::run_voice(&mut c, io, || true, &mut output);
+    let outcome = unless_stopped(c.stopped(), outcome);
     end_session(&mut c, &mut output);
     outcome
 }
@@ -380,8 +381,15 @@ pub fn run_open_mic_with_output(
         OpenMic::HandsFree => openmic::run_hands_free(&mut c, io, openmic::IDLE_MUTE, || true, &mut output),
         OpenMic::Live(cfg) => live::run_live(&mut c, io, speaker, &cfg, || true, &mut output),
     };
+    let outcome = unless_stopped(c.stopped(), outcome);
     end_session(&mut c, &mut output);
     outcome
+}
+
+/// Esc twice is how a voice session ends: an error that the stop itself
+/// caused (a command cut short, say) is not a failure of the run.
+fn unless_stopped(stopped: bool, outcome: Result<(), String>) -> Result<(), String> {
+    if stopped { Ok(()) } else { outcome }
 }
 
 /// Exit: let go of anything the agent still holds (the Drop does it too, for
@@ -574,6 +582,14 @@ fn stop_message(log: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_error_caused_by_esc_twice_does_not_fail_the_run() {
+        let error = || Err("bad_command: stopped by the user".to_string());
+        assert_eq!(unless_stopped(true, error()), Ok(()));
+        assert_eq!(unless_stopped(false, error()), error());
+        assert_eq!(exit_code(unless_stopped(true, error())), 0);
+    }
 
     #[test]
     fn a_stopped_task_shows_the_brains_reason() {
