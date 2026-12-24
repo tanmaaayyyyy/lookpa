@@ -6,6 +6,9 @@ use crate::draw::{Drawing, Op, Rect};
 
 /// A drawing that is not kept fades after this long.
 pub const FADE_AFTER_S: f64 = 6.0;
+/// Guide's drawings are the answer: they stay this long after the last one, so
+/// there is time to read them and find the place.
+pub const GUIDE_STAY_S: f64 = 30.0;
 /// It fades out over the last part of that time.
 pub const FADE_OUT_S: f64 = 0.6;
 pub const MAX_ON_SCREEN: usize = 24;
@@ -15,6 +18,8 @@ pub const MAX_KEPT: usize = 8;
 pub struct Item {
     pub drawing: Drawing,
     pub born: f64,
+    /// Seconds on screen from `born`, unless kept.
+    pub stay: f64,
 }
 
 impl Item {
@@ -23,7 +28,7 @@ impl Item {
         if self.drawing.keep {
             return 1.0;
         }
-        let left = FADE_AFTER_S - (now - self.born);
+        let left = self.stay - (now - self.born);
         (left / FADE_OUT_S).clamp(0.0, 1.0)
     }
 }
@@ -47,6 +52,14 @@ impl Scene {
         match op {
             Op::Clear => self.items.clear(),
             Op::ClearUnkept => self.items.retain(|i| i.drawing.keep),
+            Op::Linger => {
+                for i in &mut self.items {
+                    i.drawing.keep = false;
+                    i.born = now;
+                    i.stay = GUIDE_STAY_S;
+                }
+                return Ok(before > 0);
+            }
             Op::EraseId(id) => self.items.retain(|i| i.drawing.id.as_deref() != Some(&id)),
             Op::EraseRect(r) => self.items.retain(|i| !r.intersects(&i.drawing.bounds())),
             Op::Add(d) => {
@@ -63,7 +76,11 @@ impl Scene {
                     };
                     self.items.remove(oldest);
                 }
-                self.items.push(Item { drawing: d, born: now });
+                self.items.push(Item {
+                    drawing: d,
+                    born: now,
+                    stay: FADE_AFTER_S,
+                });
                 return Ok(true);
             }
         }
@@ -73,7 +90,7 @@ impl Scene {
     /// Drop what has faded. True when something went.
     pub fn expire(&mut self, now: f64) -> bool {
         let before = self.items.len();
-        self.items.retain(|i| i.drawing.keep || now - i.born < FADE_AFTER_S);
+        self.items.retain(|i| i.drawing.keep || now - i.born < i.stay);
         self.items.len() != before
     }
 
@@ -81,7 +98,7 @@ impl Scene {
     pub fn fading(&self, now: f64) -> bool {
         self.items
             .iter()
-            .any(|i| !i.drawing.keep && now - i.born >= FADE_AFTER_S - FADE_OUT_S)
+            .any(|i| !i.drawing.keep && now - i.born >= i.stay - FADE_OUT_S)
     }
 }
 
@@ -131,6 +148,22 @@ mod tests {
         assert_eq!(s.items().len(), 1);
         assert!(!s.expire(1.0e6), "a kept drawing stays");
         assert_eq!(s.items()[0].alpha(1.0e6), 1.0);
+    }
+
+    #[test]
+    fn guide_drawings_stay_thirty_seconds_after_the_last_one_then_fade() {
+        let mut s = Scene::default();
+        assert!(!s.apply(Op::Linger, 0.0).unwrap(), "nothing to keep up");
+        s.apply(Op::Add(boxed(None, false, 0.0)), 0.0).unwrap();
+        s.apply(Op::Linger, 0.0).unwrap();
+        s.apply(Op::Add(boxed(None, true, 100.0)), 10.0).unwrap();
+        s.apply(Op::Linger, 10.0).unwrap();
+        assert!(
+            !s.expire(39.9) && s.items().len() == 2,
+            "the first step waits for the last"
+        );
+        assert!(s.items()[0].alpha(39.0) == 1.0 && s.fading(39.5));
+        assert!(s.expire(40.0) && s.is_empty(), "nothing is left on screen for good");
     }
 
     #[test]

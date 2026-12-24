@@ -164,6 +164,28 @@ fn the_next_step_stop_and_the_end_of_a_task_clear_the_drawings() {
 }
 
 #[test]
+fn a_guide_answer_stays_up_when_the_task_ends_until_the_next_one_or_a_stop() {
+    let o = FakeOverlay::default();
+    let (mut c, mut brain, _) = session(Mode::Guide, Some(o.clone()));
+    let clears = || o.ops.borrow().iter().filter(|op| **op == Op::Clear).count();
+    let label = |brain: &mut Brain, c: &mut Client<MemTransport>, l: &str| {
+        brain.say("computer.label.updated", json!({ "label": l }));
+        c.pump(T).unwrap();
+    };
+    run(&mut brain, &mut c, &["box 10 10 20 20"]);
+    run(&mut brain, &mut c, &["circle 50 50 5"]);
+    assert_eq!(o.ops.borrow().last(), Some(&Op::Linger));
+    label(&mut brain, &mut c, "Listening");
+    assert_eq!(clears(), 0, "the task ended, its answer stays");
+    assert!(!*o.busy.borrow());
+    run(&mut brain, &mut c, &["box 30 30 20 20"]);
+    assert_eq!(clears(), 1, "the next answer replaces it");
+    assert!(matches!(o.ops.borrow()[..], [.., Op::Clear, Op::Add(_), Op::Linger]));
+    label(&mut brain, &mut c, "Paused");
+    assert_eq!(clears(), 2, "a stop clears at once");
+}
+
+#[test]
 fn the_stop_button_stops_at_once_and_wipes_the_overlay() {
     let o = FakeOverlay::default();
     let (mut c, mut brain, _) = session(Mode::Guide, Some(o.clone()));

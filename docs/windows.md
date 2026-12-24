@@ -20,7 +20,7 @@ A grey icon appears. Menu: **Start/Stop**, **Mode**, **Listening**, **Planner**,
 |---|---|
 | **Background** (default) | Works inside one app window you pick (e.g. Notepad), even behind other windows. Your mouse and keyboard stay yours. Only that window is captured. |
 | **Drive** | Uses the real desktop with synthetic mouse and keys. First use shows a consent screen. Any real click, scroll or key press by you stops the run. Moving the mouse stops it between steps, but not in the middle of typing. |
-| **Guide** | Draws where to click (boxes, arrows, steps) and clicks nothing. |
+| **Guide** | Draws where to click (boxes, arrows, steps) and clicks nothing. The drawings stay for 30 seconds, or until the next answer. |
 | Dry run (CLI only) | Plans and prints, performs nothing. |
 
 ## On screen

@@ -175,6 +175,8 @@ pub struct Client<T: Transport> {
     pub voice_local: bool,
     /// Shows drawings and the Stop button; None: no `draw` capability.
     overlay: Option<Box<dyn Overlay>>,
+    /// Guide's last answer is over but still on screen; the next one clears it.
+    answer_shown: bool,
     /// Local-only notes (never sent to the brain or a model).
     pub log: Vec<String>,
     pub said: Vec<String>,
@@ -214,6 +216,7 @@ impl<T: Transport> Client<T> {
             live_on: false,
             voice_local: false,
             overlay: None,
+            answer_shown: false,
             log: Vec::new(),
             said: Vec::new(),
             labels: Vec::new(),
@@ -625,7 +628,13 @@ impl<T: Transport> Client<T> {
                     self.wake = None;
                     self.settle_question(false)?; // a spoken stop withdraws the question
                     self.release_input();
-                    self.overlay_end();
+                    if self.cfg.mode == Mode::Guide && l.label == "Listening" && !self.stopped {
+                        // The drawings are Guide's answer: they fade on their own.
+                        self.answer_shown = true;
+                        self.overlay_busy(self.live_on);
+                    } else {
+                        self.overlay_end();
+                    }
                 } else {
                     self.overlay_busy(true);
                 }
@@ -635,6 +644,9 @@ impl<T: Transport> Client<T> {
             BrainEvent::Error(e) => self.log.push(format!("brain error {}: {}", e.code, e.message)),
             BrainEvent::Commands(c) => {
                 // The next step: what the last one drew fades away (kept drawings stay).
+                if std::mem::take(&mut self.answer_shown) {
+                    self.overlay_op(Op::Clear);
+                }
                 if c.cmds.iter().any(|c| acts(&c.line)) {
                     self.overlay_op(Op::ClearUnkept);
                 }
@@ -835,6 +847,9 @@ impl<T: Transport> Client<T> {
         match self.overlay.as_mut() {
             Some(o) => o.apply(op)?,
             None => return Err("bad_command: drawing is not available on this client".into()),
+        }
+        if self.cfg.mode == Mode::Guide {
+            self.overlay_op(Op::Linger);
         }
         Ok(json!({ "via": "overlay" }))
     }

@@ -220,6 +220,9 @@ pub enum Op {
     Clear,
     /// The next step: what faded on its own goes, kept drawings stay.
     ClearUnkept,
+    /// Guide: every drawing, kept ones too, now stays `scene::GUIDE_STAY_S`
+    /// more, then fades.
+    Linger,
 }
 
 /// The overlay backend. It owns the drawings' lifetime (expiry, limits).
