@@ -142,7 +142,7 @@ def test_lookpa_wxs_defines_nothing_wixui_minimal_defines():
     # SetProperty is a custom action named Set<Id>; the property it sets is not defined.
     clashes = {kind: ours[kind] & WIXUI_MINIMAL_502[kind] for kind in ours}
     assert not any(clashes.values()), clashes
-    assert ours["Property"] == set(), "no link properties until LookPa has a repository"
+    assert ours["Property"] == {"ARPPRODUCTICON"}, "the icon in Installed apps, and no link properties yet"
 
 
 def test_the_build_pins_the_ui_extension_and_passes_the_license():
