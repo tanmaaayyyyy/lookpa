@@ -649,6 +649,7 @@ pub fn main() -> i32 {
         let wc = WNDCLASSW {
             lpfnWndProc: Some(wndproc),
             hInstance: hinst.into(),
+            hIcon: shell::app_icon(hinst.into()),
             lpszClassName: CLASS,
             ..Default::default()
         };

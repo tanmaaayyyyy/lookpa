@@ -28,6 +28,10 @@
     <MajorUpgrade DowngradeErrorMessage="A newer version of LookPa is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
+    <!-- The picture in Installed apps. The Start menu entry shows the one inside lookpa-tray.exe. -->
+    <Icon Id="lookpa.ico" SourceFile="$(var.IconFile)" />
+    <Property Id="ARPPRODUCTICON" Value="lookpa.ico" />
+
     <!-- Apps and features: links. No Modify button (there is one feature):
          WixUI_Minimal below sets ARPNOMODIFY itself, and setting it here too
          fails the build (WIX0091, duplicate property). -->

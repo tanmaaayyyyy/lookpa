@@ -1,7 +1,7 @@
 //! A small question window with named buttons and, for an API key, a hidden
 //! text field. MessageBox can only say Yes, No and OK.
 
-use crate::shell::wide;
+use crate::shell::{app_icon, wide};
 use std::cell::Cell;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -139,6 +139,7 @@ unsafe fn open(panel: &Panel, font: HFONT) -> Option<(HWND, Option<HWND>)> {
         RegisterClassW(&WNDCLASSW {
             lpfnWndProc: Some(wndproc),
             hInstance: hinst,
+            hIcon: app_icon(hinst),
             lpszClassName: CLASS,
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
             hbrBackground: HBRUSH(GetStockObject(WHITE_BRUSH).0),

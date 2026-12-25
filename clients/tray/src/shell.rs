@@ -49,6 +49,12 @@ pub fn first_instance() -> bool {
     }
 }
 
+/// The icon build.rs put into this program (its resource 1); none in a test.
+pub fn app_icon(program: HINSTANCE) -> HICON {
+    // SAFETY: a resource id in place of a name; Windows owns a loaded icon.
+    unsafe { LoadIconW(Some(program), PCWSTR(std::ptr::without_provenance(1))) }.unwrap_or_default()
+}
+
 /// A round icon of one colour (0xRRGGBB).
 pub fn circle_icon(rgb: u32) -> Option<HICON> {
     const N: i32 = 32;
